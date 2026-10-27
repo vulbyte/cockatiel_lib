@@ -1,0 +1,18 @@
+[package]
+name = "cockatiel-proto"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Cockatiel protobuf protocol — the single source of truth for the wire types shared by the engine, the SDK, and every module."
+
+[lib]
+name = "cockatiel_proto"
+doctest = false
+
+[dependencies]
+prost = "0.14"
+
+[build-dependencies]
+prost-build = "0.13"
+protoc-bin-vendored = "3"

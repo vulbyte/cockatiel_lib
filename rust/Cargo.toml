@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = ["cockatiel-proto", "cockatiel-client"]
+
+[workspace.package]
+version = "3.0.0"
+edition = "2021"
+license = "GPL-2.0"
+repository = "https://github.com/vulbyte/cockatiel_lib"

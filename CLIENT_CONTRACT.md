@@ -7,7 +7,7 @@ same wire behavior. The wire format is the single unified
 
 The engine is the server; modules are clients. All communication is
 **binary protobuf over a single WebSocket**. There is no v1 protocol anymore —
-the engine accepts only `version = 2`.
+the engine accepts only `version = 3`.
 
 ## 0. The two containers
 
@@ -29,7 +29,7 @@ decode inbound frames as `ContainerForModule` and encode outbound as
 ## 1. Connection — single-connection auth
 
 1. Open **one** WebSocket to `ws://<ip>:<port>`.
-2. Send a `ContainerForEngine` with `version=2`, empty `auth_token`, the
+2. Send a `ContainerForEngine` with `version=3`, empty `auth_token`, the
    module's `module_name`, and `connection_request`:
    - `pin` — the engine PIN (see PIN precedence below)
    - `process_position` — enum: 0 unspecified, 1 preprocess, 2 inprocess,
@@ -62,7 +62,7 @@ wrapper. Clients must **never** persist the PIN back into a config file.
 
 Every outbound message is a `ContainerForEngine`:
 
-- `version: 2`
+- `version: 3`
 - `auth_token: <JWT from auth>`
 - `module_name: <the approved name>`
 - `module_instance_uuid7: <the assigned instance id>`

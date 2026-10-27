@@ -304,6 +304,29 @@ message SendToPlatforms {
   /* Optional: target a single channel instead of every channel the adapter
    * monitors (used for !help / invalid-command replies). */
   string channel_id = 9;
+
+  /* Optional: post as a proxied identity (the Discord RP "possess" feature)
+   * instead of the adapter's own bot identity. When set, the adapter posts
+   * through a per-(channel, character) webhook whose name/avatar override the
+   * sender, so the message appears to come from that character. */
+  ProxyIdentity proxy = 10;
+
+  /* Optional: after a successful post, delete this platform message id — the
+   * RP trigger message a proxied send replaces. Empty = nothing to delete. */
+  string delete_message_id = 11;
+}
+
+/* A proxied "fake profile" identity: a name + avatar the adapter posts through
+ * a webhook so a message appears to come from a chosen character. */
+message ProxyIdentity {
+  /* Stable id for the (channel, character) webhook the adapter caches. */
+  string character_key = 1;
+  /* The display name to post as (the character's name). */
+  string display_name = 2;
+  /* The character's avatar image bytes. Optional: present when the adapter
+   * should (re)set the webhook's avatar; empty = reuse the cached webhook as-is
+   * (keeps the avatar bytes off the per-message hot path). */
+  bytes avatar = 3;
 }
 
 // ==========================================
@@ -1007,13 +1030,6 @@ message IncrementMessagesRequest {
   string uuid7 = 1;
 }
 
-message MergeUsersRequest {
-  string primary_uuid7 = 1;   // survivor: channels/values/rating-history move here
-  string secondary_uuid7 = 2; // consumed: merged into the primary, then deleted
-  string username = 3;        // resulting username; empty = keep the primary's
-  bool roles_from_secondary = 4; // false = the primary's roles win (default)
-}
-
 // The rank formula's tunable parameters. Lives in the user database's own
 // config.json (the db is self-contained and never reads another module's
 // config); this request lets a privileged caller ask it to re-read that file.
@@ -1050,9 +1066,6 @@ message UserDbRequest {
     GetRatingHistoryRequest get_rating_history = 19;
     SetRankConfigRequest set_rank_config = 20;
     IncrementMessagesRequest increment_messages_sent = 21;
-    // Merge two user rows into one: channels/values/rating-history move to the
-    // primary, counters are summed, the secondary is deleted. One transaction.
-    MergeUsersRequest merge_users = 22;
   }
 }
 
@@ -1125,6 +1138,21 @@ message PollUpdate {
   bool hide_counts = 8;             // if true, counts are concealed while OPEN
 }
 
+message TimerUpdate {
+  /*
+   * expected behavior:
+   * unauthed: sever the connection immediately
+   * authed: engine: relay to every connected module. module: (brain) send when a
+   *   timer is created or cancelled; (display) render a live countdown from
+   *   `ends_at_ms` until it passes, then show it finished. A new `timer_id`
+   *   replaces the previous timer; `cancelled` clears it.
+   */
+  string timer_id = 1;         // opaque id; a new id replaces the previous timer
+  string label = 2;            // what the timer is for (may be empty)
+  int64 ends_at_ms = 3;        // epoch-ms when it expires (ignored when cancelled)
+  bool cancelled = 4;          // true = clear the active timer
+}
+
 /* A module's surfaced status for the UI (non-blocking). An empty `text` clears
  * the notice for that `source`. */
 message StatusNotice {
@@ -1159,6 +1187,24 @@ message ChannelStats {
 // exactly one payload travels per container. Anything not in the oneof cannot
 // be expressed on the wire and MUST be rejected by the receiver.
 
+// TUI-INTERNAL: parent TUI -> detached child window. The parent TUI's shared
+// render snapshot and deltas, so every window of a view type (embedded pane or
+// detached pop-out) shows the same data. The engine and non-TUI modules never
+// send or interpret this; it just rides the same container so the child can
+// reuse the engine handshake. `payload` is serde_json of the `kind`'s data.
+message TuiSync {
+  string kind = 1;    // "snapshot" | "stats" | "log" | "prompt" | "connection"
+  bytes payload = 2;  // serde_json
+}
+
+// TUI-INTERNAL: detached child window -> parent TUI. A UI action the child
+// forwards for the parent to apply on its behalf (the parent owns the engine,
+// the supervisor and the shared state). Never sent by the engine.
+message TuiRequest {
+  string kind = 1;    // "action" | "query"
+  bytes payload = 2;  // serde_json
+}
+
 message ContainerForModule {
   // Every payload here travels ENGINE -> MODULE.
   int32 version = 1;                  // protocol family: MUST be 2
@@ -1191,7 +1237,9 @@ message ContainerForModule {
     PredictionUpdate prediction_update = 37; // live prediction bar state
     PollUpdate poll_update = 38;               // live free-vote poll state
     ChannelStats channel_stats = 39;           // pushed viewer/member counts
-    StatusNotice status_notice = 42;           // a module's non-blocking status notice for the UI
+    TuiSync tui_sync = 40;             // TUI-internal: parent TUI -> detached child (shared snapshot/deltas)
+    TimerUpdate timer_update = 41;     // live countdown timer (events window display)
+    StatusNotice status_notice = 42;   // a module's non-blocking status notice for the UI
   }
   // Tag 2 was never used in v1. `connection_request` (7) is engine-INBOUND only,
   // `command` (11) is invoked by a module, and 22/23/25/29/30/31/32/33 are
@@ -1232,6 +1280,8 @@ message ContainerForEngine {
     MessagePreProcess message_pre_process = 13;   // STAGE 1 echo / ack-with-result
     MessageInProcess message_in_process = 14;     // STAGE 2 echo / ack-with-result
     MessagePostProcess message_post_process = 15; // STAGE 3 echo / ack-with-result
+    TuiRequest tui_request = 40;      // TUI-internal: detached child -> parent TUI (forwarded action)
+    TimerUpdate timer_update = 41;    // publish/cancel a countdown timer
     StatusNotice status_notice = 42;  // surface a non-blocking status notice for the UI
   }
   // Reserved: `auth_new` (10) is engine-issued; state (16-18) and results
