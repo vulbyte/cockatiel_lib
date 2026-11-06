@@ -1038,6 +1038,110 @@ message SetRankConfigRequest {
   string refresh = 1;
 }
 
+// ── Bans & timeouts ─────────────────────────────────────
+// A user may be banned (permanent until lifted) or timed out (auto-expiring) on
+// one or more platforms. `issuer_uuid7` is NEVER null: the acting moderator, or
+// the broadcaster/owner when a platform's native ban omits the actor.
+
+message BanUserRequest {
+  string user_uuid7 = 1;        // who to ban
+  string issuer_uuid7 = 2;      // acting moderator (never null)
+  string reason = 3;            // <=250 chars, truncated on write
+  string platform = 4;          // where the ban applies ('' = global)
+  string channel_id = 5;
+  string handle = 6;
+  string source = 7;            // "internal" | "native"
+  string timeline_event_id = 8; // optional uuid7 (the causal timeline event)
+  string correlation_id = 9;    // optional, propagation echo-suppression
+}
+
+message UnbanUserRequest {
+  string user_uuid7 = 1;
+  string issuer_uuid7 = 2;      // who lifted it (never null)
+  string ban_id = 3;            // optional: lift a specific ban; '' = all active
+}
+
+message AppealBanRequest {
+  string user_uuid7 = 1;        // the banned user filing the appeal
+  string ban_id = 2;            // optional: '' = most recent active ban
+  string text = 3;
+}
+
+message ListBannedUsersRequest {
+  // empty = list every currently-banned user's uuid7
+}
+
+message ListBansByIssuerRequest {
+  string issuer_uuid7 = 1;    // the moderator to audit
+  int64 since_ms = 2;         // only active bans issued on/after this
+}
+
+message ListUserBansRequest {
+  string user_uuid7 = 1;      // the user whose ban history to list
+}
+
+message ListUserTimeoutsRequest {
+  string user_uuid7 = 1;      // the user whose timeout history to list
+}
+
+message TimeoutUserRequest {
+  string user_uuid7 = 1;
+  string issuer_uuid7 = 2;
+  string reason = 3;
+  string platform = 4;
+  string channel_id = 5;
+  string handle = 6;
+  string source = 7;
+  string timeline_event_id = 8;
+  string correlation_id = 9;
+  int32 duration_secs = 10;
+}
+
+message RemoveTimeoutRequest {
+  string user_uuid7 = 1;
+  string issuer_uuid7 = 2;
+  string timeout_id = 3;        // optional: '' = all active timeouts
+}
+
+message ListTimeoutsRequest {
+  // empty = list every currently-timed-out user
+}
+
+message BanRecord {
+  string ban_id = 1;            // uuid7
+  string user_uuid7 = 2;
+  string timeline_event_id = 3;
+  int64 banned_at = 4;          // epoch ms
+  string issuer_uuid7 = 5;
+  string reason = 6;
+  string platform = 7;
+  string channel_id = 8;
+  string handle = 9;
+  string source = 10;
+  string correlation_id = 11;
+  repeated string appeals = 12;
+  int64 unbanned_at = 13;       // 0 = active
+  string unbanned_by_uuid7 = 14;
+}
+
+message TimeoutRecord {
+  string timeout_id = 1;        // uuid7
+  string user_uuid7 = 2;
+  string timeline_event_id = 3;
+  int64 issued_at = 4;          // epoch ms
+  string issuer_uuid7 = 5;
+  string reason = 6;
+  string platform = 7;
+  string channel_id = 8;
+  string handle = 9;
+  string source = 10;
+  string correlation_id = 11;
+  int32 duration_secs = 12;
+  int64 expires_at = 13;        // epoch ms
+  int64 removed_at = 14;        // 0 = active
+  string removed_by_uuid7 = 15;
+}
+
 message UserDbRequest {
   // Every request must carry the engine's shared auth token so only the
   // engine (or privileged control surface) can talk to this service.
@@ -1066,6 +1170,16 @@ message UserDbRequest {
     GetRatingHistoryRequest get_rating_history = 19;
     SetRankConfigRequest set_rank_config = 20;
     IncrementMessagesRequest increment_messages_sent = 21;
+    BanUserRequest ban_user = 22;
+    UnbanUserRequest unban_user = 23;
+    AppealBanRequest appeal_ban = 24;
+    ListBannedUsersRequest list_banned_users = 25;
+    TimeoutUserRequest timeout_user = 26;
+    RemoveTimeoutRequest remove_timeout = 27;
+    ListTimeoutsRequest list_timeouts = 28;
+    ListBansByIssuerRequest list_bans_by_issuer = 29;
+    ListUserBansRequest list_user_bans = 30;
+    ListUserTimeoutsRequest list_user_timeouts = 31;
   }
 }
 
@@ -1080,6 +1194,9 @@ message UserDbResponse {
   UserValueResult value = 6;              // populated for read_user_value / write_user_value
   repeated UserValueResult values = 7;    // populated for list_user_values
   repeated RatingHistoryEntry rating_history = 8; // populated for get_rating_history
+  repeated string banned_user_uuids = 9;  // populated for list_banned_users
+  repeated BanRecord bans = 10;           // populated for ban_user / unban_user detail and list_user_bans
+  repeated TimeoutRecord timeouts = 11;   // populated for list_timeouts and list_user_timeouts
 }
 
 // ==========================================

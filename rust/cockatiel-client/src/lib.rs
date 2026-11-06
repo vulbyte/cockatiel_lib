@@ -25,6 +25,12 @@ use proto::*;
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
+/// How long the SDK waits for the engine to answer the first ConnectionRequest
+/// with a ConnectionRequestReturn. The engine surfaces an approval prompt with a
+/// 30s timeout when a module needs operator approval, so this MUST outlive that
+/// prompt; otherwise a module gives up just as the operator approves it.
+const CONNECTION_REQUEST_RETURN_TIMEOUT_MS: u64 = 60_000;
+
 // ── Config ───────────────────────────────────────────────────────────
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -286,8 +292,10 @@ impl CockatielClient {
 
         Self::send_raw(&mut ws, &connection_request).await?;
 
-        // Wait for ConnectionRequestReturn
-        let response = Self::receive_raw(&mut ws, 15000).await?;
+        // Wait for ConnectionRequestReturn. This outlives the engine's 30s
+        // approval prompt so a first-time module is not disconnected while the
+        // operator is still deciding.
+        let response = Self::receive_raw(&mut ws, CONNECTION_REQUEST_RETURN_TIMEOUT_MS).await?;
 
         let (auth_token, assigned_uuid) = match response.payload {
             Some(ModulePayload::ConnectionRequestReturn(ret)) => {
@@ -488,7 +496,7 @@ fn pinned_tls_config(cert_pem_path: &str) -> Result<rustls::ClientConfig, String
         container
             .encode(&mut buf)
             .map_err(|e| format!("Encode error: {}", e))?;
-        ws.send(Message::Binary(buf.into()))
+        ws.send(Message::Binary(buf))
             .await
             .map_err(|e| format!("Send error: {}", e))
     }
@@ -505,5 +513,20 @@ fn pinned_tls_config(cert_pem_path: &str) -> Result<rustls::ClientConfig, String
             Ok(None) => Err("Stream ended".into()),
             Err(_) => Err("Timeout".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod handshake_timeout_tests {
+    use super::CONNECTION_REQUEST_RETURN_TIMEOUT_MS;
+
+    /// The engine asks the operator to approve a first connection with a 30s
+    /// prompt timeout. The SDK must wait longer than that, or it drops the
+    /// socket before the operator can approve it.
+    #[test]
+    fn connection_request_return_wait_outlives_the_engine_approval_prompt() {
+        let wait = std::hint::black_box(CONNECTION_REQUEST_RETURN_TIMEOUT_MS);
+        assert_eq!(wait, 60_000);
+        assert!(wait > 30_000);
     }
 }
