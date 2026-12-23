@@ -122,8 +122,8 @@ local _MESSAGES = {
         { "cur_auth", 1, "string" },
     },
     Ban = {
-        { "commender_uuid7", 1, "string" },
-        { "commendee_uuid7", 2, "string" },
+        { "giver_uuid7", 1, "string" },
+        { "recipient_uuid7", 2, "string" },
         { "unbanned", 3, "bool" },
         { "reason", 4, "string" },
         { "raw_message", 5, "string" },
@@ -146,15 +146,15 @@ local _MESSAGES = {
     Commands = {
         { "commands", 1, "rep:msg:Command" },
     },
-    Commendation = {
-        { "commender_uuid7", 1, "string" },
-        { "commendee_uuid7", 2, "string" },
+    Merit = {
+        { "giver_uuid7", 1, "string" },
+        { "recipient_uuid7", 2, "string" },
         { "raw_message", 3, "string" },
         { "reason", 4, "string" },
     },
-    Reprimand = {
-        { "commender_uuid7", 1, "string" },
-        { "commendee_uuid7", 2, "string" },
+    Demerit = {
+        { "giver_uuid7", 1, "string" },
+        { "recipient_uuid7", 2, "string" },
         { "raw_message", 3, "string" },
         { "reason", 4, "string" },
     },
@@ -169,7 +169,7 @@ local _MESSAGES = {
         { "is_admin", 5, "bool" },
         { "is_owner", 6, "bool" },
         { "bans", 7, "rep:msg:Ban" },
-        { "commendations", 8, "rep:msg:Commendation" },
+        { "merits", 8, "rep:msg:Merit" },
         { "styling", 9, "msg:UserStylingTemplate" },
         { "platform_ids", 10, "map:string:string" },
     },
@@ -324,8 +324,8 @@ local _MESSAGES = {
         { "is_admin", 5, "bool" },
         { "is_owner", 6, "bool" },
         { "score", 7, "int32" },
-        { "commendations", 8, "int32" },
-        { "reprimands", 9, "int32" },
+        { "merits", 8, "int32" },
+        { "demerits", 9, "int32" },
         { "channels", 10, "rep:msg:ChannelRef" },
         { "flags", 11, "string" },
         { "created_at", 12, "int64" },
@@ -2180,7 +2180,7 @@ function CockatielClient.codec_self_test()
         is_sponsor = true,
         is_moderator = false,
         bans = {
-            { commender_uuid7 = "c1", commendee_uuid7 = "c2", unbanned = true, appeals = { "a", "b" } },
+            { giver_uuid7 = "c1", recipient_uuid7 = "c2", unbanned = true, appeals = { "a", "b" } },
             { reason = "spam", appeals = {} },
         },
         styling = { css_properties = { color = "#fff", rank = "gold" } },

@@ -88,13 +88,13 @@ typedef enum _cockatiel_protobuf_QueryOp {
  Hold or release the whole message pipeline. Control surface only. */
     cockatiel_protobuf_QueryOp_QUERY_OP_PIPELINE_SET_PAUSED = 12,
     /* ── Moderation (actor-verified against the user database) ── */
-    cockatiel_protobuf_QueryOp_QUERY_OP_MOD_COMMEND = 20,
-    cockatiel_protobuf_QueryOp_QUERY_OP_MOD_REPRIMAND = 21,
+    cockatiel_protobuf_QueryOp_QUERY_OP_MOD_MERIT = 20,
+    cockatiel_protobuf_QueryOp_QUERY_OP_MOD_DEMERIT = 21,
     cockatiel_protobuf_QueryOp_QUERY_OP_MOD_BAN = 22,
     cockatiel_protobuf_QueryOp_QUERY_OP_MOD_TIMEOUT = 23,
     /* ── Chat-command ratings ── */
-    cockatiel_protobuf_QueryOp_QUERY_OP_CHAT_COMMEND = 30,
-    cockatiel_protobuf_QueryOp_QUERY_OP_CHAT_REPRIMAND = 31,
+    cockatiel_protobuf_QueryOp_QUERY_OP_CHAT_MERIT = 30,
+    cockatiel_protobuf_QueryOp_QUERY_OP_CHAT_DEMERIT = 31,
     /* Identity bootstrap / write-through. term-chat only. */
     cockatiel_protobuf_QueryOp_QUERY_OP_CHAT_VERIFY_IDENTITY = 32,
     /* ── User database (engine-internal) ── */
@@ -112,8 +112,8 @@ typedef enum _cockatiel_protobuf_QueryOp {
     cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_WRITE_USER_VALUE = 51,
     cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_DELETE_USER_VALUE = 52,
     cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_LIST_USER_VALUES = 53,
-    cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_COMMENDATION = 54,
-    cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_REPRIMAND = 55,
+    cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_MERIT = 54,
+    cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_DEMERIT = 55,
     cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_BAN = 56,
     cockatiel_protobuf_QueryOp_QUERY_OP_USERDB_TIMEOUT = 57,
     /* Arbitrary signed score delta that bypasses both the ±1 clamp and the
@@ -175,8 +175,8 @@ typedef struct _cockatiel_protobuf_Ban {
     /* expected behavior:
  unauthed: sever the connection immediately
  authed: apply the ban if the actor has permission (i.e. admin/owner) */
-    pb_callback_t commender_uuid7;
-    pb_callback_t commendee_uuid7;
+    pb_callback_t giver_uuid7;
+    pb_callback_t recipient_uuid7;
     bool unbanned;
     pb_callback_t reason;
     pb_callback_t raw_message;
@@ -230,25 +230,25 @@ typedef struct _cockatiel_protobuf_Commands {
     bool alert_on_unknown_command;
 } cockatiel_protobuf_Commands;
 
-typedef struct _cockatiel_protobuf_Commendation {
+typedef struct _cockatiel_protobuf_Merit {
     /* expected behavior:
  unauthed: sever the connection immediately
- authed: add the commendation to the user's profile */
-    pb_callback_t commender_uuid7;
-    pb_callback_t commendee_uuid7;
+ authed: add the merit to the user's profile */
+    pb_callback_t giver_uuid7;
+    pb_callback_t recipient_uuid7;
     pb_callback_t raw_message;
     pb_callback_t reason;
-} cockatiel_protobuf_Commendation;
+} cockatiel_protobuf_Merit;
 
-typedef struct _cockatiel_protobuf_Reprimand {
+typedef struct _cockatiel_protobuf_Demerit {
     /* expected behavior:
  unauthed: sever the connection immediately
- authed: add the reprimand to the user's profile */
-    pb_callback_t commender_uuid7;
-    pb_callback_t commendee_uuid7;
+ authed: add the demerit to the user's profile */
+    pb_callback_t giver_uuid7;
+    pb_callback_t recipient_uuid7;
     pb_callback_t raw_message;
     pb_callback_t reason;
-} cockatiel_protobuf_Reprimand;
+} cockatiel_protobuf_Demerit;
 
 typedef struct _cockatiel_protobuf_UserStylingTemplate {
     /* expected behavior:
@@ -273,7 +273,7 @@ typedef struct _cockatiel_protobuf_UserData {
     bool is_admin;
     bool is_owner;
     pb_callback_t bans;
-    pb_callback_t commendations;
+    pb_callback_t merits;
     bool has_styling;
     cockatiel_protobuf_UserStylingTemplate styling;
     pb_callback_t platform_ids;
@@ -599,7 +599,7 @@ typedef struct _cockatiel_protobuf_DatabaseQueryResult {
 /* The human who triggered a moderation action, as resolved by the engine
  against the user database before the action is applied. Absent means the
  SYSTEM path, which only the automated scorer may use, and only for
- COMMEND/REPRIMAND. */
+ MERIT/DEMERIT. */
 typedef struct _cockatiel_protobuf_ActorRef {
     pb_callback_t uuid7; /* preferred; resolves directly */
     pb_callback_t platform; /* fallback: resolve by (platform, handle) */
@@ -704,8 +704,8 @@ typedef struct _cockatiel_protobuf_User {
     bool is_admin;
     bool is_owner;
     int32_t score; /* CURRENT (spendable) score */
-    int32_t commendations;
-    int32_t reprimands;
+    int32_t merits;
+    int32_t demerits;
     pb_size_t channels_count;
     cockatiel_protobuf_ChannelRef channels[4];
     char flags[4096]; /* JSON blob of module-defined metadata */
@@ -724,11 +724,11 @@ typedef struct _cockatiel_protobuf_User {
     float rank;
 } cockatiel_protobuf_User;
 
-/* A single rating-history event (commend or reprimand) returned to a caller. */
+/* A single rating-history event (merit or demerit) returned to a caller. */
 typedef struct _cockatiel_protobuf_RatingHistoryEntry {
     char uuid7[64]; /* the event's own id */
     char giver_uuid7[64]; /* who gave it */
-    char kind[64]; /* "commend" | "reprimand" */
+    char kind[64]; /* "merit" | "demerit" */
     char platform[64];
     char handle[128]; /* the recipient's handle at the time */
     char reason[4096]; /* the message that accompanied it (e.g. "spoilers") */
@@ -757,7 +757,7 @@ typedef struct _cockatiel_protobuf_ScoreRequest {
 typedef struct _cockatiel_protobuf_RatingRequest {
     pb_callback_t giver_uuid7;
     pb_callback_t recipient_uuid7;
-    bool is_commendation; /* true = commend, false = reprimand */
+    bool is_merit; /* true = merit, false = demerit */
     pb_callback_t platform;
     pb_callback_t handle; /* the recipient's handle (for messages) */
     pb_callback_t reason;
@@ -835,12 +835,12 @@ typedef struct _cockatiel_protobuf_DeductScoreRequest {
     pb_callback_t reason;
 } cockatiel_protobuf_DeductScoreRequest;
 
-/* List a user's rating history (commendations + reprimands with giver, date
+/* List a user's rating history (merits + demerits with giver, date
  and reason). Returns EVERYTHING on record — the caller decides how much to
  show; the rank calculation itself only counts the configured window. */
 typedef struct _cockatiel_protobuf_GetRatingHistoryRequest {
     pb_callback_t uuid7;
-    /* Optional filter: "commend" | "reprimand" | "" (all). */
+    /* Optional filter: "merit" | "demerit" | "" (all). */
     pb_callback_t kind;
     /* Limit; 0 = default (100). */
     int32_t limit;
@@ -883,7 +883,7 @@ typedef struct _cockatiel_protobuf_UserDbRequest {
         cockatiel_protobuf_UserValueListRequest list_user_values;
         cockatiel_protobuf_RatingRequest rate_user;
         /* Score-only adjustment: changes `score` by delta WITHOUT touching the
-     commendations/reprimands counters and WITHOUT the 24h rating cooldown. */
+     merits/demerits counters and WITHOUT the 24h rating cooldown. */
         cockatiel_protobuf_ScoreRequest adjust_score_only;
         cockatiel_protobuf_DeductScoreRequest deduct_score;
         cockatiel_protobuf_GetRatingHistoryRequest get_rating_history;
@@ -1159,8 +1159,8 @@ extern "C" {
 #define cockatiel_protobuf_Flag_init_default     {"", "", _cockatiel_protobuf_FlagLimitType_MIN, 0, 0, 0, {"", "", "", ""}, {{NULL}, NULL}}
 #define cockatiel_protobuf_Command_init_default  {"", "", "", 0, {cockatiel_protobuf_Flag_init_default, cockatiel_protobuf_Flag_init_default}}
 #define cockatiel_protobuf_Commands_init_default {0, {cockatiel_protobuf_Command_init_default, cockatiel_protobuf_Command_init_default, cockatiel_protobuf_Command_init_default, cockatiel_protobuf_Command_init_default}, 0}
-#define cockatiel_protobuf_Commendation_init_default {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
-#define cockatiel_protobuf_Reprimand_init_default {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
+#define cockatiel_protobuf_Merit_init_default {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
+#define cockatiel_protobuf_Demerit_init_default {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
 #define cockatiel_protobuf_UserStylingTemplate_init_default {{{NULL}, NULL}}
 #define cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_init_default {{{NULL}, NULL}, {{NULL}, NULL}}
 #define cockatiel_protobuf_UserData_init_default {{{NULL}, NULL}, {{NULL}, NULL}, 0, 0, 0, 0, {{NULL}, NULL}, {{NULL}, NULL}, false, cockatiel_protobuf_UserStylingTemplate_init_default, {{NULL}, NULL}}
@@ -1226,8 +1226,8 @@ extern "C" {
 #define cockatiel_protobuf_Flag_init_zero        {"", "", _cockatiel_protobuf_FlagLimitType_MIN, 0, 0, 0, {"", "", "", ""}, {{NULL}, NULL}}
 #define cockatiel_protobuf_Command_init_zero     {"", "", "", 0, {cockatiel_protobuf_Flag_init_zero, cockatiel_protobuf_Flag_init_zero}}
 #define cockatiel_protobuf_Commands_init_zero    {0, {cockatiel_protobuf_Command_init_zero, cockatiel_protobuf_Command_init_zero, cockatiel_protobuf_Command_init_zero, cockatiel_protobuf_Command_init_zero}, 0}
-#define cockatiel_protobuf_Commendation_init_zero {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
-#define cockatiel_protobuf_Reprimand_init_zero   {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
+#define cockatiel_protobuf_Merit_init_zero {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
+#define cockatiel_protobuf_Demerit_init_zero   {{{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}, {{NULL}, NULL}}
 #define cockatiel_protobuf_UserStylingTemplate_init_zero {{{NULL}, NULL}}
 #define cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_init_zero {{{NULL}, NULL}, {{NULL}, NULL}}
 #define cockatiel_protobuf_UserData_init_zero    {{{NULL}, NULL}, {{NULL}, NULL}, 0, 0, 0, 0, {{NULL}, NULL}, {{NULL}, NULL}, false, cockatiel_protobuf_UserStylingTemplate_init_zero, {{NULL}, NULL}}
@@ -1291,8 +1291,8 @@ extern "C" {
 /* Field tags (for use in manual encoding/decoding) */
 #define cockatiel_protobuf_AuthNew_new_auth_tag  1
 #define cockatiel_protobuf_AuthVerify_cur_auth_tag 1
-#define cockatiel_protobuf_Ban_commender_uuid7_tag 1
-#define cockatiel_protobuf_Ban_commendee_uuid7_tag 2
+#define cockatiel_protobuf_Ban_giver_uuid7_tag 1
+#define cockatiel_protobuf_Ban_recipient_uuid7_tag 2
 #define cockatiel_protobuf_Ban_unbanned_tag      3
 #define cockatiel_protobuf_Ban_reason_tag        4
 #define cockatiel_protobuf_Ban_raw_message_tag   5
@@ -1310,14 +1310,14 @@ extern "C" {
 #define cockatiel_protobuf_Command_command_flags_tag 4
 #define cockatiel_protobuf_Commands_commands_tag 1
 #define cockatiel_protobuf_Commands_alert_on_unknown_command_tag 2
-#define cockatiel_protobuf_Commendation_commender_uuid7_tag 1
-#define cockatiel_protobuf_Commendation_commendee_uuid7_tag 2
-#define cockatiel_protobuf_Commendation_raw_message_tag 3
-#define cockatiel_protobuf_Commendation_reason_tag 4
-#define cockatiel_protobuf_Reprimand_commender_uuid7_tag 1
-#define cockatiel_protobuf_Reprimand_commendee_uuid7_tag 2
-#define cockatiel_protobuf_Reprimand_raw_message_tag 3
-#define cockatiel_protobuf_Reprimand_reason_tag  4
+#define cockatiel_protobuf_Merit_giver_uuid7_tag 1
+#define cockatiel_protobuf_Merit_recipient_uuid7_tag 2
+#define cockatiel_protobuf_Merit_raw_message_tag 3
+#define cockatiel_protobuf_Merit_reason_tag 4
+#define cockatiel_protobuf_Demerit_giver_uuid7_tag 1
+#define cockatiel_protobuf_Demerit_recipient_uuid7_tag 2
+#define cockatiel_protobuf_Demerit_raw_message_tag 3
+#define cockatiel_protobuf_Demerit_reason_tag  4
 #define cockatiel_protobuf_UserStylingTemplate_css_properties_tag 1
 #define cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_key_tag 1
 #define cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_value_tag 2
@@ -1328,7 +1328,7 @@ extern "C" {
 #define cockatiel_protobuf_UserData_is_admin_tag 5
 #define cockatiel_protobuf_UserData_is_owner_tag 6
 #define cockatiel_protobuf_UserData_bans_tag     7
-#define cockatiel_protobuf_UserData_commendations_tag 8
+#define cockatiel_protobuf_UserData_merits_tag 8
 #define cockatiel_protobuf_UserData_styling_tag  9
 #define cockatiel_protobuf_UserData_platform_ids_tag 10
 #define cockatiel_protobuf_UserData_PlatformIdsEntry_key_tag 1
@@ -1479,8 +1479,8 @@ extern "C" {
 #define cockatiel_protobuf_User_is_admin_tag     5
 #define cockatiel_protobuf_User_is_owner_tag     6
 #define cockatiel_protobuf_User_score_tag        7
-#define cockatiel_protobuf_User_commendations_tag 8
-#define cockatiel_protobuf_User_reprimands_tag   9
+#define cockatiel_protobuf_User_merits_tag 8
+#define cockatiel_protobuf_User_demerits_tag   9
 #define cockatiel_protobuf_User_channels_tag     10
 #define cockatiel_protobuf_User_flags_tag        11
 #define cockatiel_protobuf_User_created_at_tag   12
@@ -1505,7 +1505,7 @@ extern "C" {
 #define cockatiel_protobuf_ScoreRequest_reason_tag 3
 #define cockatiel_protobuf_RatingRequest_giver_uuid7_tag 1
 #define cockatiel_protobuf_RatingRequest_recipient_uuid7_tag 2
-#define cockatiel_protobuf_RatingRequest_is_commendation_tag 3
+#define cockatiel_protobuf_RatingRequest_is_merit_tag 3
 #define cockatiel_protobuf_RatingRequest_platform_tag 4
 #define cockatiel_protobuf_RatingRequest_handle_tag 5
 #define cockatiel_protobuf_RatingRequest_reason_tag 6
@@ -1667,8 +1667,8 @@ X(a, STATIC,   SINGULAR, STRING,   cur_auth,          1)
 #define cockatiel_protobuf_AuthVerify_DEFAULT NULL
 
 #define cockatiel_protobuf_Ban_FIELDLIST(X, a) \
-X(a, CALLBACK, SINGULAR, STRING,   commender_uuid7,   1) \
-X(a, CALLBACK, SINGULAR, STRING,   commendee_uuid7,   2) \
+X(a, CALLBACK, SINGULAR, STRING,   giver_uuid7,   1) \
+X(a, CALLBACK, SINGULAR, STRING,   recipient_uuid7,   2) \
 X(a, STATIC,   SINGULAR, BOOL,     unbanned,          3) \
 X(a, CALLBACK, SINGULAR, STRING,   reason,            4) \
 X(a, CALLBACK, SINGULAR, STRING,   raw_message,       5) \
@@ -1703,21 +1703,21 @@ X(a, STATIC,   SINGULAR, BOOL,     alert_on_unknown_command,   2)
 #define cockatiel_protobuf_Commands_DEFAULT NULL
 #define cockatiel_protobuf_Commands_commands_MSGTYPE cockatiel_protobuf_Command
 
-#define cockatiel_protobuf_Commendation_FIELDLIST(X, a) \
-X(a, CALLBACK, SINGULAR, STRING,   commender_uuid7,   1) \
-X(a, CALLBACK, SINGULAR, STRING,   commendee_uuid7,   2) \
+#define cockatiel_protobuf_Merit_FIELDLIST(X, a) \
+X(a, CALLBACK, SINGULAR, STRING,   giver_uuid7,   1) \
+X(a, CALLBACK, SINGULAR, STRING,   recipient_uuid7,   2) \
 X(a, CALLBACK, SINGULAR, STRING,   raw_message,       3) \
 X(a, CALLBACK, SINGULAR, STRING,   reason,            4)
-#define cockatiel_protobuf_Commendation_CALLBACK pb_default_field_callback
-#define cockatiel_protobuf_Commendation_DEFAULT NULL
+#define cockatiel_protobuf_Merit_CALLBACK pb_default_field_callback
+#define cockatiel_protobuf_Merit_DEFAULT NULL
 
-#define cockatiel_protobuf_Reprimand_FIELDLIST(X, a) \
-X(a, CALLBACK, SINGULAR, STRING,   commender_uuid7,   1) \
-X(a, CALLBACK, SINGULAR, STRING,   commendee_uuid7,   2) \
+#define cockatiel_protobuf_Demerit_FIELDLIST(X, a) \
+X(a, CALLBACK, SINGULAR, STRING,   giver_uuid7,   1) \
+X(a, CALLBACK, SINGULAR, STRING,   recipient_uuid7,   2) \
 X(a, CALLBACK, SINGULAR, STRING,   raw_message,       3) \
 X(a, CALLBACK, SINGULAR, STRING,   reason,            4)
-#define cockatiel_protobuf_Reprimand_CALLBACK pb_default_field_callback
-#define cockatiel_protobuf_Reprimand_DEFAULT NULL
+#define cockatiel_protobuf_Demerit_CALLBACK pb_default_field_callback
+#define cockatiel_protobuf_Demerit_DEFAULT NULL
 
 #define cockatiel_protobuf_UserStylingTemplate_FIELDLIST(X, a) \
 X(a, CALLBACK, REPEATED, MESSAGE,  css_properties,    1)
@@ -1739,13 +1739,13 @@ X(a, STATIC,   SINGULAR, BOOL,     is_moderator,      4) \
 X(a, STATIC,   SINGULAR, BOOL,     is_admin,          5) \
 X(a, STATIC,   SINGULAR, BOOL,     is_owner,          6) \
 X(a, CALLBACK, REPEATED, MESSAGE,  bans,              7) \
-X(a, CALLBACK, REPEATED, MESSAGE,  commendations,     8) \
+X(a, CALLBACK, REPEATED, MESSAGE,  merits,     8) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  styling,           9) \
 X(a, CALLBACK, REPEATED, MESSAGE,  platform_ids,     10)
 #define cockatiel_protobuf_UserData_CALLBACK pb_default_field_callback
 #define cockatiel_protobuf_UserData_DEFAULT NULL
 #define cockatiel_protobuf_UserData_bans_MSGTYPE cockatiel_protobuf_Ban
-#define cockatiel_protobuf_UserData_commendations_MSGTYPE cockatiel_protobuf_Commendation
+#define cockatiel_protobuf_UserData_merits_MSGTYPE cockatiel_protobuf_Merit
 #define cockatiel_protobuf_UserData_styling_MSGTYPE cockatiel_protobuf_UserStylingTemplate
 #define cockatiel_protobuf_UserData_platform_ids_MSGTYPE cockatiel_protobuf_UserData_PlatformIdsEntry
 
@@ -2024,8 +2024,8 @@ X(a, STATIC,   SINGULAR, BOOL,     is_moderator,      4) \
 X(a, STATIC,   SINGULAR, BOOL,     is_admin,          5) \
 X(a, STATIC,   SINGULAR, BOOL,     is_owner,          6) \
 X(a, STATIC,   SINGULAR, INT32,    score,             7) \
-X(a, STATIC,   SINGULAR, INT32,    commendations,     8) \
-X(a, STATIC,   SINGULAR, INT32,    reprimands,        9) \
+X(a, STATIC,   SINGULAR, INT32,    merits,     8) \
+X(a, STATIC,   SINGULAR, INT32,    demerits,        9) \
 X(a, STATIC,   REPEATED, MESSAGE,  channels,         10) \
 X(a, STATIC,   SINGULAR, STRING,   flags,            11) \
 X(a, STATIC,   SINGULAR, INT64,    created_at,       12) \
@@ -2072,7 +2072,7 @@ X(a, CALLBACK, SINGULAR, STRING,   reason,            3)
 #define cockatiel_protobuf_RatingRequest_FIELDLIST(X, a) \
 X(a, CALLBACK, SINGULAR, STRING,   giver_uuid7,       1) \
 X(a, CALLBACK, SINGULAR, STRING,   recipient_uuid7,   2) \
-X(a, STATIC,   SINGULAR, BOOL,     is_commendation,   3) \
+X(a, STATIC,   SINGULAR, BOOL,     is_merit,   3) \
 X(a, CALLBACK, SINGULAR, STRING,   platform,          4) \
 X(a, CALLBACK, SINGULAR, STRING,   handle,            5) \
 X(a, CALLBACK, SINGULAR, STRING,   reason,            6)
@@ -2388,8 +2388,8 @@ extern const pb_msgdesc_t cockatiel_protobuf_Ban_msg;
 extern const pb_msgdesc_t cockatiel_protobuf_Flag_msg;
 extern const pb_msgdesc_t cockatiel_protobuf_Command_msg;
 extern const pb_msgdesc_t cockatiel_protobuf_Commands_msg;
-extern const pb_msgdesc_t cockatiel_protobuf_Commendation_msg;
-extern const pb_msgdesc_t cockatiel_protobuf_Reprimand_msg;
+extern const pb_msgdesc_t cockatiel_protobuf_Merit_msg;
+extern const pb_msgdesc_t cockatiel_protobuf_Demerit_msg;
 extern const pb_msgdesc_t cockatiel_protobuf_UserStylingTemplate_msg;
 extern const pb_msgdesc_t cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_msg;
 extern const pb_msgdesc_t cockatiel_protobuf_UserData_msg;
@@ -2457,8 +2457,8 @@ extern const pb_msgdesc_t cockatiel_protobuf_ContainerForEngine_msg;
 #define cockatiel_protobuf_Flag_fields &cockatiel_protobuf_Flag_msg
 #define cockatiel_protobuf_Command_fields &cockatiel_protobuf_Command_msg
 #define cockatiel_protobuf_Commands_fields &cockatiel_protobuf_Commands_msg
-#define cockatiel_protobuf_Commendation_fields &cockatiel_protobuf_Commendation_msg
-#define cockatiel_protobuf_Reprimand_fields &cockatiel_protobuf_Reprimand_msg
+#define cockatiel_protobuf_Merit_fields &cockatiel_protobuf_Merit_msg
+#define cockatiel_protobuf_Demerit_fields &cockatiel_protobuf_Demerit_msg
 #define cockatiel_protobuf_UserStylingTemplate_fields &cockatiel_protobuf_UserStylingTemplate_msg
 #define cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_fields &cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_msg
 #define cockatiel_protobuf_UserData_fields &cockatiel_protobuf_UserData_msg
@@ -2524,8 +2524,8 @@ extern const pb_msgdesc_t cockatiel_protobuf_ContainerForEngine_msg;
 /* cockatiel_protobuf_Flag_size depends on runtime parameters */
 /* cockatiel_protobuf_Command_size depends on runtime parameters */
 /* cockatiel_protobuf_Commands_size depends on runtime parameters */
-/* cockatiel_protobuf_Commendation_size depends on runtime parameters */
-/* cockatiel_protobuf_Reprimand_size depends on runtime parameters */
+/* cockatiel_protobuf_Merit_size depends on runtime parameters */
+/* cockatiel_protobuf_Demerit_size depends on runtime parameters */
 /* cockatiel_protobuf_UserStylingTemplate_size depends on runtime parameters */
 /* cockatiel_protobuf_UserStylingTemplate_CssPropertiesEntry_size depends on runtime parameters */
 /* cockatiel_protobuf_UserData_size depends on runtime parameters */

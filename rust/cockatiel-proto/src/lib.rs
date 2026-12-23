@@ -84,6 +84,38 @@ mod proxy_roundtrip_tests {
         assert!(plain.delete_message_id.is_empty());
     }
 
+    /// A generic `EventUpdate` / `EventSync` survives encode/decode with all
+    /// fields (state enum, blocks_json, schema_version, removed) intact.
+    #[test]
+    fn event_update_and_sync_round_trip() {
+        use super::proto::{EventState, EventSync, EventUpdate};
+        let update = EventUpdate {
+            event_id: "evt-1".into(),
+            source: "events".into(),
+            source_instance_uuid7: "inst-1".into(),
+            revision: 4,
+            state: EventState::Active as i32,
+            priority: 10,
+            title: "Poll".into(),
+            markdown: "**body**".into(),
+            blocks_json: "[{\"type\":\"bar\"}]".into(),
+            schema_version: 1,
+            removed: false,
+        };
+        let sync = EventSync {
+            events: vec![update.clone()],
+        };
+        let mut buf = Vec::new();
+        sync.encode(&mut buf).unwrap();
+        let back = EventSync::decode(buf.as_slice()).unwrap();
+        assert_eq!(back.events.len(), 1);
+        assert_eq!(back.events[0], update);
+        assert_eq!(back.events[0].state, EventState::Active as i32);
+        assert_eq!(EventState::try_from(0), Ok(EventState::Unspecified));
+        assert_eq!(EventState::try_from(7), Ok(EventState::Error));
+        assert!(EventState::try_from(99).is_err());
+    }
+
     /// A `StatusNotice` survives encode/decode with its source, level, text and
     /// ttl intact; an empty text still round-trips (it means "clear").
     #[test]

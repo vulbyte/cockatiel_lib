@@ -120,8 +120,8 @@ message Ban {
    * unauthed: sever the connection immediately
    * authed: apply the ban if the actor has permission (i.e. admin/owner)
    */
-  string commender_uuid7 = 1;
-  string commendee_uuid7 = 2;
+  string giver_uuid7 = 1;
+  string recipient_uuid7 = 2;
   bool unbanned = 3;
   string reason = 4;
   string raw_message = 5;
@@ -162,6 +162,9 @@ message Command {
   string command_flag = 2;        // the flag it is invoked under
   string command_description = 3; // human-readable, for menus/help
   repeated Flag command_flags = 4;// structured flags
+  // Exact trimmed text after `<command_flag><command_name>` (module args),
+  // populated by the engine; empty for standalone/manual commands unless supplied.
+  string raw_args = 5;
 }
 
 message Commands {
@@ -178,26 +181,26 @@ message Commands {
   bool alert_on_unknown_command = 2;
 }
 
-message Commendation {
+message Merit {
   /*
    * expected behavior:
    * unauthed: sever the connection immediately
-   * authed: add the commendation to the user's profile
+   * authed: add the merit to the user's profile
    */
-  string commender_uuid7 = 1;
-  string commendee_uuid7 = 2;
+  string giver_uuid7 = 1;
+  string recipient_uuid7 = 2;
   string raw_message = 3;
   string reason = 4;
 }
 
-message Reprimand {
+message Demerit {
   /*
    * expected behavior:
    * unauthed: sever the connection immediately
-   * authed: add the reprimand to the user's profile
+   * authed: add the demerit to the user's profile
    */
-  string commender_uuid7 = 1;
-  string commendee_uuid7 = 2;
+  string giver_uuid7 = 1;
+  string recipient_uuid7 = 2;
   string raw_message = 3;
   string reason = 4;
 }
@@ -224,7 +227,7 @@ message UserData {
   bool is_admin = 5;
   bool is_owner = 6;
   repeated Ban bans = 7;
-  repeated Commendation commendations = 8;
+  repeated Merit merits = 8;
   UserStylingTemplate styling = 9;
   map<string, string> platform_ids = 10;
 }
@@ -666,14 +669,14 @@ enum QueryOp {
   QUERY_OP_PIPELINE_SET_PAUSED = 12;
 
   // ── Moderation (actor-verified against the user database) ──
-  QUERY_OP_MOD_COMMEND = 20;
-  QUERY_OP_MOD_REPRIMAND = 21;
+  QUERY_OP_MOD_MERIT = 20;
+  QUERY_OP_MOD_DEMERIT = 21;
   QUERY_OP_MOD_BAN = 22;
   QUERY_OP_MOD_TIMEOUT = 23;
 
   // ── Chat-command ratings ──
-  QUERY_OP_CHAT_COMMEND = 30;
-  QUERY_OP_CHAT_REPRIMAND = 31;
+  QUERY_OP_CHAT_MERIT = 30;
+  QUERY_OP_CHAT_DEMERIT = 31;
   // Identity bootstrap / write-through. term-chat only.
   QUERY_OP_CHAT_VERIFY_IDENTITY = 32;
 
@@ -692,8 +695,8 @@ enum QueryOp {
   QUERY_OP_USERDB_WRITE_USER_VALUE = 51;
   QUERY_OP_USERDB_DELETE_USER_VALUE = 52;
   QUERY_OP_USERDB_LIST_USER_VALUES = 53;
-  QUERY_OP_USERDB_COMMENDATION = 54;
-  QUERY_OP_USERDB_REPRIMAND = 55;
+  QUERY_OP_USERDB_MERIT = 54;
+  QUERY_OP_USERDB_DEMERIT = 55;
   QUERY_OP_USERDB_BAN = 56;
   QUERY_OP_USERDB_TIMEOUT = 57;
   // Arbitrary signed score delta that bypasses both the ±1 clamp and the
@@ -729,7 +732,7 @@ enum QueryOp {
 // The human who triggered a moderation action, as resolved by the engine
 // against the user database before the action is applied. Absent means the
 // SYSTEM path, which only the automated scorer may use, and only for
-// COMMEND/REPRIMAND.
+// MERIT/DEMERIT.
 message ActorRef {
   string uuid7 = 1;         // preferred; resolves directly
   string platform = 2;      // fallback: resolve by (platform, handle)
@@ -856,8 +859,8 @@ message User {
   bool is_owner = 6;
 
   int32 score = 7;          // CURRENT (spendable) score
-  int32 commendations = 8;
-  int32 reprimands = 9;
+  int32 merits = 8;
+  int32 demerits = 9;
 
   repeated ChannelRef channels = 10;
   string flags = 11;        // JSON blob of module-defined metadata
@@ -878,11 +881,11 @@ message User {
   float rank = 16;
 }
 
-// A single rating-history event (commend or reprimand) returned to a caller.
+// A single rating-history event (merit or demerit) returned to a caller.
 message RatingHistoryEntry {
   string uuid7 = 1;         // the event's own id
   string giver_uuid7 = 2;   // who gave it
-  string kind = 3;          // "commend" | "reprimand"
+  string kind = 3;          // "merit" | "demerit"
   string platform = 4;
   string handle = 5;        // the recipient's handle at the time
   string reason = 6;        // the message that accompanied it (e.g. "spoilers")
@@ -912,7 +915,7 @@ message ScoreRequest {
 message RatingRequest {
   string giver_uuid7 = 1;
   string recipient_uuid7 = 2;
-  bool is_commendation = 3;  // true = commend, false = reprimand
+  bool is_merit = 3;  // true = merit, false = demerit
   string platform = 4;
   string handle = 5;         // the recipient's handle (for messages)
   string reason = 6;
@@ -989,12 +992,12 @@ message DeductScoreRequest {
   string reason = 3;
 }
 
-// List a user's rating history (commendations + reprimands with giver, date
+// List a user's rating history (merits + demerits with giver, date
 // and reason). Returns EVERYTHING on record — the caller decides how much to
 // show; the rank calculation itself only counts the configured window.
 message GetRatingHistoryRequest {
   string uuid7 = 1;
-  // Optional filter: "commend" | "reprimand" | "" (all).
+  // Optional filter: "merit" | "demerit" | "" (all).
   string kind = 2;
   // Limit; 0 = default (100).
   int32 limit = 3;
@@ -1037,7 +1040,7 @@ message UserDbRequest {
     UserValueListRequest list_user_values = 15;
     RatingRequest rate_user = 16;
     // Score-only adjustment: changes `score` by delta WITHOUT touching the
-    // commendations/reprimands counters and WITHOUT the 24h rating cooldown.
+    // merits/demerits counters and WITHOUT the 24h rating cooldown.
     ScoreRequest adjust_score_only = 17;
     DeductScoreRequest deduct_score = 18;
     GetRatingHistoryRequest get_rating_history = 19;

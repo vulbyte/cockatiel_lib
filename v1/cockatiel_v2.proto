@@ -114,8 +114,8 @@ message Ban {
    * unauthed: sever the connection immediately
    * authed: apply the ban if the actor has permission (i.e. admin/owner)
    */
-  string commender_uuid7 = 1;
-  string commendee_uuid7 = 2;
+  string giver_uuid7 = 1;
+  string recipient_uuid7 = 2;
   bool unbanned = 3;
   string reason = 4;
   string raw_message = 5;
@@ -172,26 +172,26 @@ message Commands {
   bool alert_on_unknown_command = 2;
 }
 
-message Commendation {
+message Merit {
   /*
    * expected behavior:
    * unauthed: sever the connection immediately
-   * authed: add the commendation to the user's profile
+   * authed: add the merit to the user's profile
    */
-  string commender_uuid7 = 1;
-  string commendee_uuid7 = 2;
+  string giver_uuid7 = 1;
+  string recipient_uuid7 = 2;
   string raw_message = 3;
   string reason = 4;
 }
 
-message Reprimand {
+message Demerit {
   /*
    * expected behavior:
    * unauthed: sever the connection immediately
-   * authed: add the reprimand to the user's profile
+   * authed: add the demerit to the user's profile
    */
-  string commender_uuid7 = 1;
-  string commendee_uuid7 = 2;
+  string giver_uuid7 = 1;
+  string recipient_uuid7 = 2;
   string raw_message = 3;
   string reason = 4;
 }
@@ -218,7 +218,7 @@ message UserData {
   bool is_admin = 5;
   bool is_owner = 6;
   repeated Ban bans = 7;
-  repeated Commendation commendations = 8;
+  repeated Merit merits = 8;
   UserStylingTemplate styling = 9;
   map<string, string> platform_ids = 10;
 }

@@ -31,10 +31,10 @@ PB_BIND(cockatiel_protobuf_Command, cockatiel_protobuf_Command, 4)
 PB_BIND(cockatiel_protobuf_Commands, cockatiel_protobuf_Commands, 4)
 
 
-PB_BIND(cockatiel_protobuf_Commendation, cockatiel_protobuf_Commendation, AUTO)
+PB_BIND(cockatiel_protobuf_Merit, cockatiel_protobuf_Merit, AUTO)
 
 
-PB_BIND(cockatiel_protobuf_Reprimand, cockatiel_protobuf_Reprimand, AUTO)
+PB_BIND(cockatiel_protobuf_Demerit, cockatiel_protobuf_Demerit, AUTO)
 
 
 PB_BIND(cockatiel_protobuf_UserStylingTemplate, cockatiel_protobuf_UserStylingTemplate, AUTO)

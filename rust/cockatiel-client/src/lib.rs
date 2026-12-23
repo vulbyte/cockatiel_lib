@@ -172,14 +172,114 @@ pub fn write_env_file(path: impl AsRef<std::path::Path>, pairs: &[(&str, &str)])
     }
 }
 
+// ── Dev-mode config isolation ────────────────────────────────────────
+//
+// With `COCKATIEL_DEV` set, a component reads/writes `dev-<name>` (seeded from
+// `default-<name>`) instead of `<name>`, so config edits never persist. On each
+// dev start the dev file is reset from the default (or removed so code defaults
+// regenerate). The engine keeps an inlined copy of this logic.
+pub mod devcfg {
+    use std::path::{Path, PathBuf};
+
+    /// Whether dev mode is active (`COCKATIEL_DEV` set to anything truthy).
+    pub fn is_dev() -> bool {
+        match std::env::var("COCKATIEL_DEV") {
+            Ok(v) => {
+                let v = v.trim().to_ascii_lowercase();
+                !(v.is_empty() || v == "0" || v == "false" || v == "no")
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn prefixed(base: &Path, prefix: &str) -> PathBuf {
+        let name = base
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        let new = format!("{prefix}{name}");
+        match base.parent() {
+            Some(p) if !p.as_os_str().is_empty() => p.join(new),
+            _ => PathBuf::from(new),
+        }
+    }
+
+    pub fn dev_path(base: impl AsRef<Path>) -> PathBuf {
+        prefixed(base.as_ref(), "dev-")
+    }
+
+    pub fn default_path(base: impl AsRef<Path>) -> PathBuf {
+        prefixed(base.as_ref(), "default-")
+    }
+
+    /// The path a loader should use for config `base` in the current mode.
+    pub fn resolve(base: impl AsRef<Path>) -> PathBuf {
+        if is_dev() {
+            dev_path(base.as_ref())
+        } else {
+            base.as_ref().to_path_buf()
+        }
+    }
+
+    /// Whether dev resets are suppressed (`COCKATIEL_NOCLEAR` truthy). Only
+    /// meaningful in dev: keeps the dev files from being reset each run.
+    pub fn noclear() -> bool {
+        matches!(std::env::var("COCKATIEL_NOCLEAR"), Ok(v) if {
+            let v = v.trim().to_ascii_lowercase();
+            !(v.is_empty() || v == "0" || v == "false" || v == "no")
+        })
+    }
+
+    /// In dev, reset the dev file from the default file (copy), or remove the
+    /// dev file so the caller regenerates code defaults. No-op outside dev, or
+    /// when `--noclear` is active.
+    pub fn reset_if_dev(base: impl AsRef<Path>) {
+        if !is_dev() || noclear() {
+            return;
+        }
+        let base = base.as_ref();
+        let dev = dev_path(base);
+        let def = default_path(base);
+        if def.exists() {
+            let _ = std::fs::copy(&def, &dev);
+        } else if dev.exists() {
+            let _ = std::fs::remove_file(&dev);
+        }
+    }
+
+    /// After a dev run generates defaults, persist them as the factory default so
+    /// `default-<name>` becomes the reset target next time. No-op outside dev or
+    /// when the default already exists.
+    pub fn ensure_factory_default(base: impl AsRef<Path>, contents: &str) {
+        if !is_dev() {
+            return;
+        }
+        let def = default_path(base.as_ref());
+        if !def.exists() {
+            let _ = std::fs::write(&def, contents);
+        }
+    }
+}
+
+/// Read the `sub` claim from a JWT payload WITHOUT verifying the signature. The
+/// engine mints per-launch JWTs (`sub` = instance uuid, `name` = module name);
+/// a launched module reads its instance uuid back from the token it was given.
+pub fn jwt_subject(jwt: &str) -> Option<String> {
+    use base64::Engine as _;
+    let payload = jwt.split('.').nth(1)?;
+    let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload.trim_end_matches('='))
+        .ok()?;
+    let v: serde_json::Value = serde_json::from_slice(&decoded).ok()?;
+    v.get("sub").and_then(|s| s.as_str()).map(str::to_string)
+}
+
 pub struct CockatielClient {
     pub stream: WsStream,
     pub config: CockatielConfig,
     pub auth_token: String,
     pub instance_uuid7: String,
-}
-
-impl CockatielClient {
+}impl CockatielClient {
     /// Full two-phase handshake:
     /// 1. Connect WebSocket
     /// 2. Send ConnectionRequest with PIN
@@ -187,7 +287,39 @@ impl CockatielClient {
     /// 4. Sever connection
     /// 5. Reconnect with auth_token
     pub async fn connect(config_path: impl Into<String>) -> Result<Self, String> {
-        let config_path = config_path.into();
+        Self::connect_with(config_path, None, None).await
+    }
+
+    /// Like [`connect`], but performs a SINGLE socket attempt (no internal
+    /// 5s × 60 retry loop). Callers that own their own reconnect/backoff loop
+    /// (e.g. a long-running module) should use this so a down engine doesn't
+    /// spam connection attempts; the handshake itself can still wait for
+    /// first-time approval.
+    pub async fn connect_once(config_path: impl Into<String>) -> Result<Self, String> {
+        Self::connect_with_attempts(config_path, None, None, 1).await
+    }
+
+    /// [`connect`], but with an explicit IP/port override that wins over both
+    /// the config file and any `--ip`/`--port` CLI args. Used by a terminal UI
+    /// that lets the operator point the module at a different engine.
+    pub async fn connect_with(
+        config_path: impl Into<String>,
+        ip_override: Option<&str>,
+        port_override: Option<u16>,
+    ) -> Result<Self, String> {
+        Self::connect_with_attempts(config_path, ip_override, port_override, 60).await
+    }
+
+    async fn connect_with_attempts(
+        config_path: impl Into<String>,
+        ip_override: Option<&str>,
+        port_override: Option<u16>,
+        max_attempts: u32,
+    ) -> Result<Self, String> {
+        let base_path: String = config_path.into();
+        // Dev mode: use `dev-<name>` (reset from `default-<name>` each start).
+        crate::devcfg::reset_if_dev(&base_path);
+        let config_path = crate::devcfg::resolve(&base_path).to_string_lossy().to_string();
         let mut config = CockatielConfig::load_or_create(&config_path);
         let mut changed = false;
 
@@ -207,6 +339,7 @@ impl CockatielClient {
 
         // Apply CLI overrides: --ip, --port, --pin, --name
         let args: Vec<String> = std::env::args().collect();
+        let mut secret_arg: Option<String> = None;
         let mut i = 1;
         while i < args.len() {
             if (args[i] == "--ip" || args[i] == "-i") && i + 1 < args.len() {
@@ -225,6 +358,9 @@ impl CockatielClient {
                     changed = true;
                 }
                 i += 2;
+            } else if (args[i] == "--secret") && i + 1 < args.len() {
+                secret_arg = Some(args[i + 1].clone());
+                i += 2;
             } else if (args[i] == "--name" || args[i] == "-n") && i + 1 < args.len() {
                 let name = args[i + 1].clone();
                 if !name.trim().is_empty() {
@@ -235,6 +371,25 @@ impl CockatielClient {
             } else {
                 i += 1;
             }
+        }
+
+        // A pre-minted JWT the engine handed this launch (env is preferred over
+        // argv, which is visible in `ps`). When present it replaces the PIN.
+        let secret: Option<String> = std::env::var("COCKATIEL_SECRET")
+            .ok()
+            .filter(|s| !s.trim().is_empty())
+            .or(secret_arg);
+
+        // An explicit operator override wins over everything above.
+        if let Some(ip) = ip_override {
+            if !ip.trim().is_empty() {
+                config.ip = ip.trim().to_string();
+                changed = true;
+            }
+        }
+        if let Some(port) = port_override {
+            config.port = port;
+            changed = true;
         }
 
         // Persist CLI overrides back to the config file. Merge into any
@@ -274,48 +429,95 @@ impl CockatielClient {
 
         let ws_url = format!("ws://{}:{}", config.ip, config.port);
 
-        // ── Phase 1: Connect + send ConnectionRequest ──────────────────
-        let mut ws = Self::connect_ws(&ws_url).await?;
+        // ── Phase 1: Connect + handshake ───────────────────────────────
+        let mut ws = Self::connect_ws(&ws_url, max_attempts).await?;
 
-        let connection_request = ContainerForEngine {
-            version: PROTOCOL_VERSION,
-            auth_token: String::new(),
-            module_name: config.module_name.clone(),
-            module_instance_uuid7: Uuid::now_v7().to_string(),
-            payload: Some(EnginePayload::ConnectionRequest(ConnectionRequest {
-                pin: config.pin,
-                process_position: config.position,
-                priority: config.priority,
-                module_instance_uuid7: String::new(), // engine will assign
-            })),
-        };
-
-        Self::send_raw(&mut ws, &connection_request).await?;
-
-        // Wait for ConnectionRequestReturn. This outlives the engine's 30s
-        // approval prompt so a first-time module is not disconnected while the
-        // operator is still deciding.
-        let response = Self::receive_raw(&mut ws, CONNECTION_REQUEST_RETURN_TIMEOUT_MS).await?;
-
-        let (auth_token, assigned_uuid) = match response.payload {
-            Some(ModulePayload::ConnectionRequestReturn(ret)) => {
-                if ret.new_port == 0 && !response.auth_token.is_empty() {
-                    (response.auth_token, ret.module_instance_uuid7)
-                } else if ret.new_port == 0 && response.auth_token.is_empty() {
-                    return Err("Connection rejected: invalid PIN or module not whitelisted. Pass --pin <PIN> or set pin in your config.json".into());
-                } else {
-                    return Err(format!(
-                        "Connection rejected: new_port={}, auth_token_empty={}",
-                        ret.new_port,
-                        response.auth_token.is_empty()
-                    ));
+        let (auth_token, assigned_uuid) = if let Some(jwt) = secret {
+            // Secret path: the engine minted this JWT for our launch. Present it
+            // (plus the instance uuid embedded in its `sub`) and skip the PIN.
+            let instance = jwt_subject(&jwt).ok_or_else(|| {
+                "COCKATIEL_SECRET is not a valid JWT (missing sub claim)".to_string()
+            })?;
+            let request = ContainerForEngine {
+                version: PROTOCOL_VERSION,
+                auth_token: jwt.clone(),
+                module_name: config.module_name.clone(),
+                module_instance_uuid7: instance.clone(),
+                payload: Some(EnginePayload::ConnectionRequest(ConnectionRequest {
+                    pin: 0,
+                    process_position: config.position,
+                    priority: config.priority,
+                    module_instance_uuid7: instance.clone(),
+                })),
+            };
+            Self::send_raw(&mut ws, &request).await?;
+            let response = Self::receive_raw(&mut ws, CONNECTION_REQUEST_RETURN_TIMEOUT_MS).await?;
+            match response.payload {
+                Some(ModulePayload::ConnectionRequestReturn(ret)) => {
+                    if ret.new_port == 0 {
+                        let token = if response.auth_token.is_empty() {
+                            jwt
+                        } else {
+                            response.auth_token
+                        };
+                        let uuid = if ret.module_instance_uuid7.is_empty() {
+                            instance
+                        } else {
+                            ret.module_instance_uuid7
+                        };
+                        (token, uuid)
+                    } else {
+                        return Err(format!(
+                            "Connection rejected by engine (new_port={})",
+                            ret.new_port
+                        ));
+                    }
+                }
+                other => {
+                    return Err(format!("Expected ConnectionRequestReturn, got: {other:?}"));
                 }
             }
-            other => {
-                return Err(format!(
-                    "Expected ConnectionRequestReturn, got: {:?}",
-                    other
-                ));
+        } else {
+            let connection_request = ContainerForEngine {
+                version: PROTOCOL_VERSION,
+                auth_token: String::new(),
+                module_name: config.module_name.clone(),
+                module_instance_uuid7: Uuid::now_v7().to_string(),
+                payload: Some(EnginePayload::ConnectionRequest(ConnectionRequest {
+                    pin: config.pin,
+                    process_position: config.position,
+                    priority: config.priority,
+                    module_instance_uuid7: String::new(), // engine will assign
+                })),
+            };
+
+            Self::send_raw(&mut ws, &connection_request).await?;
+
+            // Wait for ConnectionRequestReturn. This outlives the engine's 30s
+            // approval prompt so a first-time module is not disconnected while the
+            // operator is still deciding.
+            let response = Self::receive_raw(&mut ws, CONNECTION_REQUEST_RETURN_TIMEOUT_MS).await?;
+
+            match response.payload {
+                Some(ModulePayload::ConnectionRequestReturn(ret)) => {
+                    if ret.new_port == 0 && !response.auth_token.is_empty() {
+                        (response.auth_token, ret.module_instance_uuid7)
+                    } else if ret.new_port == 0 && response.auth_token.is_empty() {
+                        return Err("Connection rejected: invalid PIN or module not whitelisted. Pass --pin <PIN> or set pin in your config.json".into());
+                    } else {
+                        return Err(format!(
+                            "Connection rejected: new_port={}, auth_token_empty={}",
+                            ret.new_port,
+                            response.auth_token.is_empty()
+                        ));
+                    }
+                }
+                other => {
+                    return Err(format!(
+                        "Expected ConnectionRequestReturn, got: {:?}",
+                        other
+                    ));
+                }
             }
         };
 
@@ -393,7 +595,7 @@ impl CockatielClient {
 
         sleep(Duration::from_millis(100)).await;
 
-        let mut ws = Self::connect_ws(&ws_url).await?;
+        let mut ws = Self::connect_ws(&ws_url, 60).await?;
 
         let reauth = ContainerForEngine {
             version: PROTOCOL_VERSION,
@@ -419,7 +621,7 @@ impl CockatielClient {
 
     // ── Internal helpers ───────────────────────────────────────────────
 
-    async fn connect_ws(url: &str) -> Result<WsStream, String> {
+    async fn connect_ws(url: &str, max_attempts: u32) -> Result<WsStream, String> {
     // WSS is chosen when the supervisor points us at the engine's self-signed
     // certificate via COCKATIEL_TLS_CERT. That cert is PINNED as the trust
     // root — a self-signed engine cert would never pass webpki-roots, and we
@@ -438,7 +640,6 @@ impl CockatielClient {
         .unwrap_or(url);
     let url = format!("{}://{}", scheme, hostport);
 
-    let max_attempts = 60;
     let mut attempt = 0;
 
     loop {
@@ -528,5 +729,30 @@ mod handshake_timeout_tests {
         let wait = std::hint::black_box(CONNECTION_REQUEST_RETURN_TIMEOUT_MS);
         assert_eq!(wait, 60_000);
         assert!(wait > 30_000);
+    }
+}
+
+#[cfg(test)]
+mod dev_auth_tests {
+    use super::*;
+
+    #[test]
+    fn dev_and_default_paths_are_prefixed_siblings() {
+        assert_eq!(devcfg::dev_path("config.json"), std::path::PathBuf::from("dev-config.json"));
+        assert_eq!(devcfg::default_path("config.json"), std::path::PathBuf::from("default-config.json"));
+        assert_eq!(
+            devcfg::dev_path("/a/b/web_control_config.json"),
+            std::path::PathBuf::from("/a/b/dev-web_control_config.json")
+        );
+    }
+
+    #[test]
+    fn jwt_subject_reads_sub_without_verifying() {
+        use base64::Engine as _;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(br#"{"sub":"inst-1","name":"m"}"#);
+        let jwt = format!("head.{payload}.sig");
+        assert_eq!(jwt_subject(&jwt).as_deref(), Some("inst-1"));
+        assert_eq!(jwt_subject("not-a-jwt"), None);
     }
 }

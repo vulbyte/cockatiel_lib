@@ -175,8 +175,8 @@ AuthVerify :: struct {
 }
 
 Ban :: struct {
-	commender_uuid7: string,
-	commendee_uuid7: string,
+	giver_uuid7: string,
+	recipient_uuid7: string,
 	unbanned:        bool,
 	reason:          string,
 	raw_message:     string,
@@ -203,16 +203,16 @@ Commands :: struct {
 	commands: [dynamic]Command,
 }
 
-Commendation :: struct {
-	commender_uuid7: string,
-	commendee_uuid7: string,
+Merit :: struct {
+	giver_uuid7: string,
+	recipient_uuid7: string,
 	raw_message:     string,
 	reason:          string,
 }
 
-Reprimand :: struct {
-	commender_uuid7: string,
-	commendee_uuid7: string,
+Demerit :: struct {
+	giver_uuid7: string,
+	recipient_uuid7: string,
 	raw_message:     string,
 	reason:          string,
 }
@@ -229,7 +229,7 @@ UserData :: struct {
 	is_admin:       bool,
 	is_owner:       bool,
 	bans:           [dynamic]Ban,
-	commendations:  [dynamic]Commendation,
+	merits:  [dynamic]Merit,
 	styling:        ^UserStylingTemplate,
 	platform_ids:   map[string]string,
 }
@@ -360,8 +360,8 @@ User :: struct {
 	is_admin:      bool,
 	is_owner:      bool,
 	score:         i32,
-	commendations: i32,
-	reprimands:    i32,
+	merits: i32,
+	demerits:    i32,
 	channels:      [dynamic]ChannelRef,
 	flags:         string,
 	created_at:    i64,
@@ -1450,8 +1450,8 @@ decode_auth_verify :: proc(b: []byte) -> (m: AuthVerify) {
 
 encode_ban :: proc(m: Ban) -> [dynamic]u8 {
 	w: [dynamic]u8
-	put_string_field(&w, 1, m.commender_uuid7)
-	put_string_field(&w, 2, m.commendee_uuid7)
+	put_string_field(&w, 1, m.giver_uuid7)
+	put_string_field(&w, 2, m.recipient_uuid7)
 	put_bool_field(&w, 3, m.unbanned)
 	put_string_field(&w, 4, m.reason)
 	put_string_field(&w, 5, m.raw_message)
@@ -1471,11 +1471,11 @@ decode_ban :: proc(b: []byte) -> (m: Ban) {
 		switch field_no {
 		case 1:
 			if s, ok := read_string_field(&r, wire); ok {
-				m.commender_uuid7 = s
+				m.giver_uuid7 = s
 			}
 		case 2:
 			if s, ok := read_string_field(&r, wire); ok {
-				m.commendee_uuid7 = s
+				m.recipient_uuid7 = s
 			}
 		case 3:
 			if v, ok := read_varint_field(&r, wire); ok {
@@ -1640,16 +1640,16 @@ decode_commands :: proc(b: []byte) -> (m: Commands) {
 	return
 }
 
-encode_commendation :: proc(m: Commendation) -> [dynamic]u8 {
+encode_merit :: proc(m: Merit) -> [dynamic]u8 {
 	w: [dynamic]u8
-	put_string_field(&w, 1, m.commender_uuid7)
-	put_string_field(&w, 2, m.commendee_uuid7)
+	put_string_field(&w, 1, m.giver_uuid7)
+	put_string_field(&w, 2, m.recipient_uuid7)
 	put_string_field(&w, 3, m.raw_message)
 	put_string_field(&w, 4, m.reason)
 	return w
 }
 
-decode_commendation :: proc(b: []byte) -> (m: Commendation) {
+decode_merit :: proc(b: []byte) -> (m: Merit) {
 	r := Reader { b = b }
 	for r.pos < len(r.b) {
 		key, ok := read_varint(&r)
@@ -1661,11 +1661,11 @@ decode_commendation :: proc(b: []byte) -> (m: Commendation) {
 		switch field_no {
 		case 1:
 			if s, ok := read_string_field(&r, wire); ok {
-				m.commender_uuid7 = s
+				m.giver_uuid7 = s
 			}
 		case 2:
 			if s, ok := read_string_field(&r, wire); ok {
-				m.commendee_uuid7 = s
+				m.recipient_uuid7 = s
 			}
 		case 3:
 			if s, ok := read_string_field(&r, wire); ok {
@@ -1682,16 +1682,16 @@ decode_commendation :: proc(b: []byte) -> (m: Commendation) {
 	return
 }
 
-encode_reprimand :: proc(m: Reprimand) -> [dynamic]u8 {
+encode_demerit :: proc(m: Demerit) -> [dynamic]u8 {
 	w: [dynamic]u8
-	put_string_field(&w, 1, m.commender_uuid7)
-	put_string_field(&w, 2, m.commendee_uuid7)
+	put_string_field(&w, 1, m.giver_uuid7)
+	put_string_field(&w, 2, m.recipient_uuid7)
 	put_string_field(&w, 3, m.raw_message)
 	put_string_field(&w, 4, m.reason)
 	return w
 }
 
-decode_reprimand :: proc(b: []byte) -> (m: Reprimand) {
+decode_demerit :: proc(b: []byte) -> (m: Demerit) {
 	r := Reader { b = b }
 	for r.pos < len(r.b) {
 		key, ok := read_varint(&r)
@@ -1703,11 +1703,11 @@ decode_reprimand :: proc(b: []byte) -> (m: Reprimand) {
 		switch field_no {
 		case 1:
 			if s, ok := read_string_field(&r, wire); ok {
-				m.commender_uuid7 = s
+				m.giver_uuid7 = s
 			}
 		case 2:
 			if s, ok := read_string_field(&r, wire); ok {
-				m.commendee_uuid7 = s
+				m.recipient_uuid7 = s
 			}
 		case 3:
 			if s, ok := read_string_field(&r, wire); ok {
@@ -1791,8 +1791,8 @@ encode_user_data :: proc(m: UserData) -> [dynamic]u8 {
 		defer delete(inner)
 		put_message_field(&w, 7, inner[:])
 	}
-	for c in m.commendations {
-		inner := encode_commendation(c)
+	for c in m.merits {
+		inner := encode_merit(c)
 		defer delete(inner)
 		put_message_field(&w, 8, inner[:])
 	}
@@ -1850,7 +1850,7 @@ decode_user_data :: proc(b: []byte) -> (m: UserData) {
 		case 8:
 			if wire == 2 {
 				if pb, ok := read_bytes(&r); ok {
-					append(&m.commendations, decode_commendation(pb))
+					append(&m.merits, decode_merit(pb))
 				}
 			} else {
 				skip_field(&r, wire)
@@ -2834,8 +2834,8 @@ encode_user :: proc(m: User) -> [dynamic]u8 {
 	put_bool_field(&w, 5, m.is_admin)
 	put_bool_field(&w, 6, m.is_owner)
 	put_i32_field(&w, 7, m.score)
-	put_i32_field(&w, 8, m.commendations)
-	put_i32_field(&w, 9, m.reprimands)
+	put_i32_field(&w, 8, m.merits)
+	put_i32_field(&w, 9, m.demerits)
 	for ch in m.channels {
 		inner := encode_channel_ref(ch)
 		defer delete(inner)
@@ -2890,11 +2890,11 @@ decode_user :: proc(b: []byte) -> (m: User) {
 			}
 		case 8:
 			if v, ok := read_varint_field(&r, wire); ok {
-				m.commendations = i32(v)
+				m.merits = i32(v)
 			}
 		case 9:
 			if v, ok := read_varint_field(&r, wire); ok {
-				m.reprimands = i32(v)
+				m.demerits = i32(v)
 			}
 		case 10:
 			if wire == 2 {
