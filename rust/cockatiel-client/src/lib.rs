@@ -8,8 +8,9 @@ use std::time::Duration;
 use tokio::net::TcpStream;
 use tokio::time::sleep;
 use tokio_tungstenite::{
-    connect_async, connect_async_tls_with_config, tungstenite::protocol::Message, MaybeTlsStream,
-    WebSocketStream,
+    client_async_tls_with_config, connect_async,
+    tungstenite::{client::IntoClientRequest, protocol::Message},
+    MaybeTlsStream, WebSocketStream,
 };
 use uuid::Uuid;
 
@@ -662,14 +663,39 @@ pub struct CockatielClient {
 
     loop {
         attempt += 1;
-        let result = match &connector {
+        let result: Result<WsStream, String> = match &connector {
             Some(c) => {
-                connect_async_tls_with_config(&url, None, false, Some(c.clone())).await
+                // TLS verification uses the pinned engine cert as the trust
+                // anchor. Verify the handshake as SNI `localhost` (the engine
+                // cert's SAN) while dialing the configured host/IP, so modules
+                // on remote hosts can connect by IP without a SAN mismatch.
+                let host = hostport.split('/').next().unwrap_or(hostport);
+                let port = host
+                    .rsplit_once(':')
+                    .map(|(_, p)| p)
+                    .unwrap_or("9734");
+                let tcp = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    TcpStream::connect(host),
+                )
+                .await
+                .map_err(|_| format!("connect {host} timed out"))?
+                .map_err(|e| format!("connect {host}: {e}"))?;
+                let request = format!("wss://localhost:{}/", port)
+                    .into_client_request()
+                    .map_err(|e| format!("build websocket request: {e}"))?;
+                client_async_tls_with_config(request, tcp, None, Some(c.clone()))
+                    .await
+                    .map(|(ws, _)| ws)
+                    .map_err(|e| e.to_string())
             }
-            None => connect_async(&url).await,
+            None => connect_async(&url)
+                .await
+                .map(|(ws, _)| ws)
+                .map_err(|e| e.to_string()),
         };
         match result {
-            Ok((ws_stream, _)) => return Ok(ws_stream),
+            Ok(ws_stream) => return Ok(ws_stream),
             Err(e) => {
                 if attempt >= max_attempts {
                     return Err(format!("Failed to connect after {} attempts: {}", max_attempts, e));
