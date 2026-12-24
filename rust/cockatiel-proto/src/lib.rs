@@ -167,6 +167,7 @@ mod proxy_roundtrip_tests {
                 }),
                 protocol_version: super::NODE_PROTOCOL_VERSION,
                 engine_epoch: 7,
+                auth_token: "node-secret".into(),
             })),
         };
         let mut buf = Vec::new();

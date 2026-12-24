@@ -1503,6 +1503,11 @@ message ChannelStats {
 // engine. Additive-only contract; `NodeEnvelope.version` MUST be 1. Module
 // data traffic stays on the existing Container protocol with end-to-end TLS;
 // nodes only tunnel ciphertext.
+//
+// M1 auth note: the node link is server-authenticated TLS (node pins the
+// engine cert) plus the per-node `NodeRegister.auth_token` secret from `.env`.
+// Per-principal mTLS (client certs) is an additive follow-up that can replace
+// the shared token without changing any other message.
 
 enum NodeInstanceState {
   NODE_INSTANCE_STATE_UNSPECIFIED = 0;
@@ -1548,6 +1553,7 @@ message NodeRegister {
   NodeIdentity identity = 1;
   int32 protocol_version = 2;  // MUST be 1
   uint64 engine_epoch = 3;     // monotonic engine epoch (highest accepted wins)
+  string auth_token = 4;       // per-node shared secret from .env (M1; mTLS follows)
 }
 
 message NodeRegisterAck {
