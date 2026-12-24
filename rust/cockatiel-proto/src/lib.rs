@@ -14,6 +14,9 @@ pub mod proto {
 /// The only protocol generation this pre-alpha SDK supports.
 pub const PROTOCOL_VERSION: i32 = 3;
 
+/// Version of the separate node-link control plane (`NodeEnvelope`).
+pub const NODE_PROTOCOL_VERSION: i32 = 1;
+
 use proto::Prompt;
 
 /// The kind of answer a `Prompt` expects. The UI picks its input widget from
@@ -139,5 +142,117 @@ mod proxy_roundtrip_tests {
         let mut buf = Vec::new();
         clear.encode(&mut buf).unwrap();
         assert_eq!(StatusNotice::decode(buf.as_slice()).unwrap(), clear);
+    }
+
+    #[test]
+    fn node_envelope_round_trips() {
+        use super::proto::{
+            node_envelope, node_operation::Params, NodeEnvelope, NodeIdentity, NodeOperation,
+            NodeOperationAck, NodeOpKind, NodeOpOutcome, NodeRegister, NodeStartParams,
+        };
+        let register = NodeEnvelope {
+            version: super::NODE_PROTOCOL_VERSION,
+            engine_epoch: 7,
+            node_id: "0190a0b0-0000-7000-8000-000000000001".into(),
+            correlation_id: String::new(),
+            seq: 1,
+            payload: Some(node_envelope::Payload::Register(NodeRegister {
+                identity: Some(NodeIdentity {
+                    node_id: "0190a0b0-0000-7000-8000-000000000001".into(),
+                    node_boot_id: "0190a0b0-0000-7000-8000-000000000002".into(),
+                    name: "rig".into(),
+                    os: "linux".into(),
+                    arch: "x86_64".into(),
+                    node_version: "0.1.0".into(),
+                }),
+                protocol_version: super::NODE_PROTOCOL_VERSION,
+                engine_epoch: 7,
+            })),
+        };
+        let mut buf = Vec::new();
+        register.encode(&mut buf).unwrap();
+        let back = NodeEnvelope::decode(buf.as_slice()).unwrap();
+        assert_eq!(back, register);
+        assert_eq!(back.version, 1);
+
+        let op = NodeEnvelope {
+            version: super::NODE_PROTOCOL_VERSION,
+            engine_epoch: 7,
+            node_id: "node-1".into(),
+            correlation_id: "op-1".into(),
+            seq: 2,
+            payload: Some(node_envelope::Payload::Operation(NodeOperation {
+                op_id: "op-1".into(),
+                kind: NodeOpKind::Start as i32,
+                instance_id: "inst-1".into(),
+                module_name: "tts".into(),
+                node_id: "node-1".into(),
+                engine_epoch: 7,
+                placement_generation: 1,
+                timeout_secs: 60,
+                params: Some(Params::Start(NodeStartParams {
+                    config_revision: "r1".into(),
+                    config_json: b"{}".to_vec(),
+                    env_json: Vec::new(),
+                    artifact_hash: "sha256:abc".into(),
+                    force_rebuild: false,
+                    allow_standby: false,
+                    standby_idle_secs: 0,
+                })),
+            })),
+        };
+        let mut buf = Vec::new();
+        op.encode(&mut buf).unwrap();
+        assert_eq!(NodeEnvelope::decode(buf.as_slice()).unwrap(), op);
+
+        let ack = NodeEnvelope {
+            version: super::NODE_PROTOCOL_VERSION,
+            engine_epoch: 7,
+            node_id: "node-1".into(),
+            correlation_id: "op-1".into(),
+            seq: 3,
+            payload: Some(node_envelope::Payload::OperationAck(NodeOperationAck {
+                op_id: "op-1".into(),
+                instance_id: "inst-1".into(),
+                outcome: NodeOpOutcome::Accepted as i32,
+                reason: String::new(),
+                engine_epoch: 7,
+            })),
+        };
+        let mut buf = Vec::new();
+        ack.encode(&mut buf).unwrap();
+        assert_eq!(NodeEnvelope::decode(buf.as_slice()).unwrap(), ack);
+        assert_eq!(NodeOpKind::try_from(7), Ok(NodeOpKind::StandbyRequest));
+        assert_eq!(NodeOpOutcome::try_from(5), Ok(NodeOpOutcome::Cancelled));
+    }
+
+    #[test]
+    fn connection_request_placement_fields_round_trip() {
+        use super::proto::ConnectionRequest;
+        let req = ConnectionRequest {
+            pin: 123,
+            process_position: 2,
+            priority: 100,
+            module_instance_uuid7: "mod-inst".into(),
+            node_id: "node-1".into(),
+            placement_instance_id: "place-1".into(),
+            node_boot_id: "boot-1".into(),
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        req.encode(&mut buf).unwrap();
+        let back = ConnectionRequest::decode(buf.as_slice()).unwrap();
+        assert_eq!(back, req);
+        let legacy = ConnectionRequest {
+            pin: 123,
+            process_position: 2,
+            priority: 100,
+            module_instance_uuid7: "mod-inst".into(),
+            ..Default::default()
+        };
+        let mut buf = Vec::new();
+        legacy.encode(&mut buf).unwrap();
+        let decoded = ConnectionRequest::decode(buf.as_slice()).unwrap();
+        assert!(decoded.node_id.is_empty() && decoded.placement_instance_id.is_empty());
     }
 }

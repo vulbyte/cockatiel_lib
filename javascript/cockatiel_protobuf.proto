@@ -91,6 +91,26 @@ enum PromptType {
                                 // travels in PromptResponse.reason
 }
 
+// One field of a multi-question setup FORM. A Prompt carrying a non-empty
+// `fields` list is a form: the UI renders every field and returns a
+// key -> value map in PromptResponse.values (instead of a single answer).
+enum PromptFieldKind {
+  PROMPT_FIELD_TEXT = 0;      // free text
+  PROMPT_FIELD_SECRET = 1;    // text, masked in the UI (API keys, tokens)
+  PROMPT_FIELD_BOOLEAN = 2;   // yes/no (value "true"/"false")
+  PROMPT_FIELD_SELECT = 3;    // one of `options` (value is the chosen option)
+}
+
+message PromptField {
+  string key = 1;              // answer key in PromptResponse.values
+  string label = 2;            // the question shown to the operator
+  string help = 3;             // optional helper text
+  PromptFieldKind kind = 4;    // widget to render
+  bool required = 5;           // reject an empty answer when true
+  string initial = 6;          // prefilled value
+  repeated string options = 7; // choices for SELECT
+}
+
 // ==========================================
 // AUTH & CORE DATA STRUCTURES
 // ==========================================
@@ -230,6 +250,14 @@ message UserData {
   repeated Merit merits = 8;
   UserStylingTemplate styling = 9;
   map<string, string> platform_ids = 10;
+  // The user's platform avatar image URL (empty = none). Adapters populate
+  // this from their platform payload; the engine persists it to the user DB
+  // (write-once/update-on-change) so web-chat can show it.
+  string avatar_url = 11;
+  // Per-user module settings keyed by module namespace (e.g. "tts" -> JSON
+  // string `{"voice":250}`). Populated by the engine from the user's saved
+  // `user_config` value on every enriched message.
+  map<string, string> user_config = 12;
 }
 
 // ==========================================
@@ -246,6 +274,10 @@ message ConnectionRequest {
   ProcessPosition process_position = 2;
   uint32 priority = 3;
   string module_instance_uuid7 = 4;
+  /* V1 distributed-placement attribution (optional; empty = legacy direct). */
+  string node_id = 5;
+  string placement_instance_id = 6;
+  string node_boot_id = 7;
 }
 
 message ConnectionRequestReturn {
@@ -256,6 +288,10 @@ message ConnectionRequestReturn {
    */
   uint32 new_port = 1;
   string module_instance_uuid7 = 2;
+  /* V1 distributed-placement attribution (optional; empty = legacy direct). */
+  string node_id = 3;
+  string placement_instance_id = 4;
+  uint64 engine_epoch = 5;
 }
 
 message Err {
@@ -307,6 +343,29 @@ message SendToPlatforms {
   /* Optional: target a single channel instead of every channel the adapter
    * monitors (used for !help / invalid-command replies). */
   string channel_id = 9;
+
+  /* Optional: post as a proxied identity (the Discord RP "possess" feature)
+   * instead of the adapter's own bot identity. When set, the adapter posts
+   * through a per-(channel, character) webhook whose name/avatar override the
+   * sender, so the message appears to come from that character. */
+  ProxyIdentity proxy = 10;
+
+  /* Optional: after a successful post, delete this platform message id — the
+   * RP trigger message a proxied send replaces. Empty = nothing to delete. */
+  string delete_message_id = 11;
+}
+
+/* A proxied "fake profile" identity: a name + avatar the adapter posts through
+ * a webhook so a message appears to come from a chosen character. */
+message ProxyIdentity {
+  /* Stable id for the (channel, character) webhook the adapter caches. */
+  string character_key = 1;
+  /* The display name to post as (the character's name). */
+  string display_name = 2;
+  /* The character's avatar image bytes. Optional: present when the adapter
+   * should (re)set the webhook's avatar; empty = reuse the cached webhook as-is
+   * (keeps the avatar bytes off the per-message hot path). */
+  bytes avatar = 3;
 }
 
 // ==========================================
@@ -379,6 +438,10 @@ message Prompt {
   string link = 10;           // URL to open for the prompt's subject (clickable in the UI)
   string input_label = 11;    // label for the free-text input field (STRING/CREDENTIAL)
   PromptType prompt_type = 12; // what kind of answer is expected (see enum above)
+  // Non-empty => this is a setup FORM: render every field and return a
+  // key -> value map in PromptResponse.values. prompt_type/input_label are then
+  // ignored by the UI.
+  repeated PromptField fields = 13;
 }
 
 message PromptResponse {
@@ -391,6 +454,9 @@ message PromptResponse {
   string prompt_id_uuid7 = 1;
   bool accepted = 2;
   string reason = 3;
+  // Answers for a FORM prompt, keyed by PromptField.key. Empty for non-form
+  // prompts (which use accepted/reason).
+  map<string, string> values = 4;
 }
 
 // ==========================================
@@ -879,6 +945,66 @@ message User {
   // trip for it. Numbers are for logic; tier NAMES are a display concern
   // derived locally from the root `rank_chart.json`.
   float rank = 16;
+
+  // Per-user presentation metadata. `head_background_color` is a `#rrggbb`
+  // hex string; `message_animation` is one of
+  // `drift|slide-left|slide-right|slide-up|fade|pop|none`; `avatar_url` is a
+  // source URL (empty = none). New users get a deterministic color/animation
+  // derived from their uuid7; avatar defaults to empty.
+  string head_background_color = 17;
+  string message_animation = 18;
+  string avatar_url = 19;
+  // Optional user-chosen accent color (`#rrggbb`, empty = theme default).
+  // Primary name color lives in user_values["name_color"]; accent support in
+  // display clients is additive/pending.
+  string accent_color = 20;
+  // Achievement-only cumulative donations normalized to PPP spending power,
+  // in millionths of a USD-equivalent unit. External-protocol money value.
+  int64 donation_total_ppp_micros = 21;
+  // Count of distinct streams the user attended (sent at least one message in).
+  int32 streams_attended = 22;
+  // Number of permanently earned achievements and badges (badge-slot unlocks).
+  int32 achievement_count = 23;
+  int32 badge_count = 24;
+  // Non-empty equipped badge-shelf entries (slots badge_1..badge_6).
+  repeated UserBadge badge_shelf = 25;
+}
+
+// One equipped badge on the user's shelf.
+message UserBadge {
+  string slot = 1;       // badge_1..badge_6
+  string unlock_id = 2;
+  string name = 3;
+}
+
+// A permanently earned achievement grant.
+message UserAchievement {
+  string achievement_id = 1;
+  int64 awarded_at = 2;
+  string source = 3;
+}
+
+// A permanently unlocked visual/feature item.
+message UserUnlock {
+  string unlock_id = 1;
+  int64 unlocked_at = 2;
+  string source = 3;
+  string slot = 4;
+  string name = 5;
+}
+
+// Unlock metadata supplied when granting permanent rewards.
+message UserUnlockGrant {
+  string unlock_id = 1;
+  string slot = 2;
+  string name = 3;
+}
+
+// The item currently equipped in a slot; empty `unlock_id` means blank/default.
+message UserEquipped {
+  string slot = 1;
+  string unlock_id = 2;
+  int64 updated_at = 3;
 }
 
 // A single rating-history event (merit or demerit) returned to a caller.
@@ -1010,12 +1136,150 @@ message IncrementMessagesRequest {
   string uuid7 = 1;
 }
 
+// Atomically grant permanent achievements and unlocks (idempotent; already
+// granted IDs are ignored). Returns the IDs that were newly granted.
+message GrantRewardsRequest {
+  string uuid7 = 1;
+  repeated string achievement_ids = 2;
+  repeated string unlock_ids = 3;
+  string source = 4;
+  repeated UserUnlockGrant unlock_grants = 5;
+}
+
+// Add a donation amount already normalized to PPP spending power.
+message RecordDonationRequest {
+  string uuid7 = 1;
+  int64 ppp_micros = 2;
+}
+
+// Record that a user attended a stream (idempotent per user + stream uuid).
+message RecordStreamAttendanceRequest {
+  string uuid7 = 1;
+  string stream_uuid7 = 2;
+}
+
+// Equip an unlock in a slot; empty unlock_id clears the slot to blank.
+message SetEquippedRequest {
+  string uuid7 = 1;
+  string slot = 2;
+  string unlock_id = 3;
+}
+
+// Read a user's achievements, permanent unlocks and equipped slots.
+message GetAchievementStateRequest {
+  string uuid7 = 1;
+}
+
 // The rank formula's tunable parameters. Lives in the user database's own
 // config.json (the db is self-contained and never reads another module's
 // config); this request lets a privileged caller ask it to re-read that file.
 message SetRankConfigRequest {
   // Non-empty => force a re-read of config.json now.
   string refresh = 1;
+}
+
+// ── Bans & timeouts ─────────────────────────────────────
+// A user may be banned (permanent until lifted) or timed out (auto-expiring) on
+// one or more platforms. `issuer_uuid7` is NEVER null: the acting moderator, or
+// the broadcaster/owner when a platform's native ban omits the actor.
+
+message BanUserRequest {
+  string user_uuid7 = 1;        // who to ban
+  string issuer_uuid7 = 2;      // acting moderator (never null)
+  string reason = 3;            // <=250 chars, truncated on write
+  string platform = 4;          // where the ban applies ('' = global)
+  string channel_id = 5;
+  string handle = 6;
+  string source = 7;            // "internal" | "native"
+  string timeline_event_id = 8; // optional uuid7 (the causal timeline event)
+  string correlation_id = 9;    // optional, propagation echo-suppression
+}
+
+message UnbanUserRequest {
+  string user_uuid7 = 1;
+  string issuer_uuid7 = 2;      // who lifted it (never null)
+  string ban_id = 3;            // optional: lift a specific ban; '' = all active
+}
+
+message AppealBanRequest {
+  string user_uuid7 = 1;        // the banned user filing the appeal
+  string ban_id = 2;            // optional: '' = most recent active ban
+  string text = 3;
+}
+
+message ListBannedUsersRequest {
+  // empty = list every currently-banned user's uuid7
+}
+
+message ListBansByIssuerRequest {
+  string issuer_uuid7 = 1;    // the moderator to audit
+  int64 since_ms = 2;         // only active bans issued on/after this
+}
+
+message ListUserBansRequest {
+  string user_uuid7 = 1;      // the user whose ban history to list
+}
+
+message ListUserTimeoutsRequest {
+  string user_uuid7 = 1;      // the user whose timeout history to list
+}
+
+message TimeoutUserRequest {
+  string user_uuid7 = 1;
+  string issuer_uuid7 = 2;
+  string reason = 3;
+  string platform = 4;
+  string channel_id = 5;
+  string handle = 6;
+  string source = 7;
+  string timeline_event_id = 8;
+  string correlation_id = 9;
+  int32 duration_secs = 10;
+}
+
+message RemoveTimeoutRequest {
+  string user_uuid7 = 1;
+  string issuer_uuid7 = 2;
+  string timeout_id = 3;        // optional: '' = all active timeouts
+}
+
+message ListTimeoutsRequest {
+  // empty = list every currently-timed-out user
+}
+
+message BanRecord {
+  string ban_id = 1;            // uuid7
+  string user_uuid7 = 2;
+  string timeline_event_id = 3;
+  int64 banned_at = 4;          // epoch ms
+  string issuer_uuid7 = 5;
+  string reason = 6;
+  string platform = 7;
+  string channel_id = 8;
+  string handle = 9;
+  string source = 10;
+  string correlation_id = 11;
+  repeated string appeals = 12;
+  int64 unbanned_at = 13;       // 0 = active
+  string unbanned_by_uuid7 = 14;
+}
+
+message TimeoutRecord {
+  string timeout_id = 1;        // uuid7
+  string user_uuid7 = 2;
+  string timeline_event_id = 3;
+  int64 issued_at = 4;          // epoch ms
+  string issuer_uuid7 = 5;
+  string reason = 6;
+  string platform = 7;
+  string channel_id = 8;
+  string handle = 9;
+  string source = 10;
+  string correlation_id = 11;
+  int32 duration_secs = 12;
+  int64 expires_at = 13;        // epoch ms
+  int64 removed_at = 14;        // 0 = active
+  string removed_by_uuid7 = 15;
 }
 
 message UserDbRequest {
@@ -1046,6 +1310,21 @@ message UserDbRequest {
     GetRatingHistoryRequest get_rating_history = 19;
     SetRankConfigRequest set_rank_config = 20;
     IncrementMessagesRequest increment_messages_sent = 21;
+    BanUserRequest ban_user = 22;
+    UnbanUserRequest unban_user = 23;
+    AppealBanRequest appeal_ban = 24;
+    ListBannedUsersRequest list_banned_users = 25;
+    TimeoutUserRequest timeout_user = 26;
+    RemoveTimeoutRequest remove_timeout = 27;
+    ListTimeoutsRequest list_timeouts = 28;
+    ListBansByIssuerRequest list_bans_by_issuer = 29;
+    ListUserBansRequest list_user_bans = 30;
+    ListUserTimeoutsRequest list_user_timeouts = 31;
+    GrantRewardsRequest grant_rewards = 32;
+    RecordDonationRequest record_donation = 33;
+    RecordStreamAttendanceRequest record_stream_attendance = 34;
+    SetEquippedRequest set_equipped = 35;
+    GetAchievementStateRequest get_achievement_state = 36;
   }
 }
 
@@ -1060,6 +1339,15 @@ message UserDbResponse {
   UserValueResult value = 6;              // populated for read_user_value / write_user_value
   repeated UserValueResult values = 7;    // populated for list_user_values
   repeated RatingHistoryEntry rating_history = 8; // populated for get_rating_history
+  repeated string banned_user_uuids = 9;  // populated for list_banned_users
+  repeated BanRecord bans = 10;           // populated for ban_user / unban_user detail and list_user_bans
+  repeated TimeoutRecord timeouts = 11;   // populated for list_timeouts and list_user_timeouts
+  repeated UserAchievement achievements = 12; // populated for get_achievement_state
+  repeated UserUnlock unlocks = 13;           // populated for get_achievement_state
+  repeated UserEquipped equipped = 14;        // populated for get_achievement_state
+  repeated string newly_granted_achievements = 15; // populated for grant_rewards
+  repeated string newly_granted_unlocks = 16;      // populated for grant_rewards
+  bool newly_recorded = 17;                   // populated for record_stream_attendance
 }
 
 // ==========================================
@@ -1118,6 +1406,79 @@ message PollUpdate {
   bool hide_counts = 8;             // if true, counts are concealed while OPEN
 }
 
+message TimerUpdate {
+  /*
+   * expected behavior:
+   * unauthed: sever the connection immediately
+   * authed: engine: relay to every connected module. module: (brain) send when a
+   *   timer is created or cancelled; (display) render a live countdown from
+   *   `ends_at_ms` until it passes, then show it finished. A new `timer_id`
+   *   replaces the previous timer; `cancelled` clears it.
+   */
+  string timer_id = 1;         // opaque id; a new id replaces the previous timer
+  string label = 2;            // what the timer is for (may be empty)
+  int64 ends_at_ms = 3;        // epoch-ms when it expires (ignored when cancelled)
+  bool cancelled = 4;          // true = clear the active timer
+}
+
+// Fixed state vocabulary for a generic event (prediction, poll, timer, etc.).
+enum EventState {
+  EVENT_STATE_UNSPECIFIED = 0;
+  EVENT_STATE_ACTIVE = 1;
+  EVENT_STATE_PAUSED = 2;
+  EVENT_STATE_CLOSED = 3;
+  EVENT_STATE_RESOLVED = 4;
+  EVENT_STATE_CANCELLED = 5;
+  EVENT_STATE_EXPIRED = 6;
+  EVENT_STATE_ERROR = 7;
+}
+
+// Generic live event published by a module and brokered by the engine.
+// The engine stamps `source` and `source_instance_uuid7` from the authenticated
+// connection and replaces events on a new module instance/reconnect.
+message EventUpdate {
+  string event_id = 1;                // module-managed stable id (required)
+  string source = 2;                  // engine-stamped module name
+  string source_instance_uuid7 = 3;   // engine-stamped authenticated session instance
+  uint32 revision = 4;                // module-managed monotonic per event
+  EventState state = 5;               // fixed enum
+  int32 priority = 6;                 // higher = more important
+  string title = 7;
+  string markdown = 8;                // safe fallback body text
+  string blocks_json = 9;             // JSON array of typed blocks
+  uint32 schema_version = 10;
+  bool removed = 11;                  // true = remove event
+}
+
+// Authoritative snapshot of a module instance's current events. Sent by a
+// module on connect/reconnect; the engine replaces that module's event set.
+message EventSync {
+  repeated EventUpdate events = 1;    // authoritative snapshot for the calling module instance
+}
+
+/* A module's surfaced status for the UI (non-blocking). An empty `text` clears
+ * the notice for that `source`. */
+message StatusNotice {
+  string source = 1;   // e.g. "youtube"
+  string level = 2;    // "info" | "warning" | "error"
+  string text = 3;     // human-readable notice; empty = clear
+  int32 ttl_secs = 4;  // 0 = no expiry
+}
+
+/* A one-second heartbeat the engine pushes to connected UI modules. `now_ms`
+ * is the engine clock; `modules` carries each module's most recent inbound
+ * contact so a UI can render "time since last contact" and reset it the moment
+ * a module is heard from. */
+message EngineTick {
+  int64 now_ms = 1;                    // engine clock, epoch ms
+  repeated ModuleLastSeen modules = 2; // per-module last contact
+}
+
+message ModuleLastSeen {
+  string module_name = 1;
+  int64 last_seen_ms = 2; // epoch ms of the module's last inbound container
+}
+
 message ChannelStats {
   /*
    * expected behavior:
@@ -1136,12 +1497,253 @@ message ChannelStats {
 }
 
 // ==========================================
+// V1 DISTRIBUTED PLACEMENT: NODE LINK
+// ==========================================
+// A separate control plane used by a node (process supervisor) talking to the
+// engine. Additive-only contract; `NodeEnvelope.version` MUST be 1. Module
+// data traffic stays on the existing Container protocol with end-to-end TLS;
+// nodes only tunnel ciphertext.
+
+enum NodeInstanceState {
+  NODE_INSTANCE_STATE_UNSPECIFIED = 0;
+  NODE_INSTANCE_STATE_STOPPED = 1;
+  NODE_INSTANCE_STATE_BUILDING = 2;
+  NODE_INSTANCE_STATE_STARTING = 3;
+  NODE_INSTANCE_STATE_RUNNING = 4;
+  NODE_INSTANCE_STATE_STOPPING = 5;
+  NODE_INSTANCE_STATE_STANDBY = 6;
+  NODE_INSTANCE_STATE_FAILED = 7;
+}
+
+enum NodeOpKind {
+  NODE_OP_KIND_UNSPECIFIED = 0;
+  NODE_OP_KIND_START = 1;
+  NODE_OP_KIND_STOP = 2;
+  NODE_OP_KIND_RESTART = 3;
+  NODE_OP_KIND_SHUTDOWN = 4;
+  NODE_OP_KIND_BUILD = 5;
+  NODE_OP_KIND_APPLY_CONFIG = 6;
+  NODE_OP_KIND_STANDBY_REQUEST = 7;
+}
+
+enum NodeOpOutcome {
+  NODE_OP_OUTCOME_UNSPECIFIED = 0;
+  NODE_OP_OUTCOME_ACCEPTED = 1;
+  NODE_OP_OUTCOME_REJECTED = 2;
+  NODE_OP_OUTCOME_SUCCEEDED = 3;
+  NODE_OP_OUTCOME_FAILED = 4;
+  NODE_OP_OUTCOME_CANCELLED = 5;
+}
+
+message NodeIdentity {
+  string node_id = 1;          // UUID7, persisted on the node data dir
+  string node_boot_id = 2;     // UUID7, new per boot
+  string name = 3;
+  string os = 4;
+  string arch = 5;
+  string node_version = 6;
+}
+
+message NodeRegister {
+  NodeIdentity identity = 1;
+  int32 protocol_version = 2;  // MUST be 1
+  uint64 engine_epoch = 3;     // monotonic engine epoch (highest accepted wins)
+}
+
+message NodeRegisterAck {
+  bool accepted = 1;
+  string reason = 2;
+  string node_id = 3;
+  uint64 engine_epoch = 4;
+  uint32 heartbeat_interval_secs = 5;
+  uint32 lease_timeout_secs = 6;
+}
+
+message NodeHeartbeat {
+  uint64 engine_epoch = 1;
+  uint64 seq = 2;
+  int64 sent_at_ms = 3;
+}
+
+message NodeHeartbeatAck {
+  uint64 engine_epoch = 1;
+  uint32 lease_remaining_secs = 2;
+}
+
+message NodeModuleInventory {
+  string module_name = 1;
+  string description = 2;
+  string version = 3;
+  string capabilities = 4;
+  string manifest_json = 5;    // local manifest contents (validated by node)
+  string artifact_hash = 6;    // prebuilt/per-build artifact content hash
+  bool has_binary = 7;
+}
+
+message NodeInventory {
+  repeated NodeModuleInventory modules = 1;
+  int32 cpu_cores = 2;
+  uint64 ram_bytes = 3;
+  repeated string labels = 4;
+}
+
+message NodeInstance {
+  string instance_id = 1;      // placement UUID7
+  string module_name = 2;
+  NodeInstanceState state = 3;
+  int32 pid = 4;
+  int64 started_at_ms = 5;
+  int32 restart_count = 6;
+  uint64 rss_bytes = 7;
+  uint64 pss_bytes = 8;
+  uint64 placement_generation = 9;
+}
+
+message NodeStateReport {
+  uint32 seq = 1;
+  repeated NodeInstance instances = 2;
+  int64 generated_at_ms = 3;
+  uint64 engine_epoch = 4;
+}
+
+message NodeStartParams {
+  string config_revision = 1;
+  bytes config_json = 2;
+  bytes env_json = 3;
+  string artifact_hash = 4;
+  bool force_rebuild = 5;
+  bool allow_standby = 6;
+  uint32 standby_idle_secs = 7;
+}
+
+message NodeStopParams {
+  bool graceful = 1;
+  uint32 grace_secs = 2;
+}
+
+message NodeApplyConfigParams {
+  string config_revision = 1;
+  bytes config_json = 2;
+  bytes env_json = 3;
+}
+
+message NodeStandbyRequest {
+  uint32 idle_secs = 1;
+  uint32 queue_cap = 2;
+  uint32 start_timeout_secs = 3;
+}
+
+message NodeOperation {
+  string op_id = 1;            // UUID7, idempotency key
+  NodeOpKind kind = 2;
+  string instance_id = 3;      // placement UUID7 (empty for SHUTDOWN)
+  string module_name = 4;
+  string node_id = 5;
+  uint64 engine_epoch = 6;
+  uint64 placement_generation = 7;
+  uint32 timeout_secs = 8;
+  oneof params {
+    NodeStartParams start = 10;
+    NodeStopParams stop = 11;
+    NodeApplyConfigParams apply_config = 12;
+    NodeStandbyRequest standby_request = 13;
+  }
+}
+
+message NodeOperationAck {
+  string op_id = 1;
+  string instance_id = 2;
+  NodeOpOutcome outcome = 3;
+  string reason = 4;
+  uint64 engine_epoch = 5;
+}
+
+message NodeOperationProgress {
+  string op_id = 1;
+  NodeInstanceState state = 2;
+  string stage = 3;
+  string detail = 4;
+  uint32 percent = 5;
+}
+
+message NodeOperationResult {
+  string op_id = 1;
+  NodeOpOutcome outcome = 2;
+  string reason = 3;
+  int32 exit_code = 4;
+  string error_code = 5;
+}
+
+message NodeStandbyDecision {
+  string op_id = 1;
+  string instance_id = 2;
+  bool accepted = 3;
+  string reason = 4;
+  uint32 granted_idle_secs = 5;
+}
+
+message NodeLogChunk {
+  string instance_id = 1;
+  uint64 seq = 2;
+  bytes data = 3;
+  bool truncated = 4;
+}
+
+message NodeError {
+  string op_id = 1;
+  string error_code = 2;
+  string message = 3;
+  bool retryable = 4;
+}
+
+message NodeEnvelope {
+  int32 version = 1;           // MUST be 1
+  uint64 engine_epoch = 2;
+  string node_id = 3;
+  string correlation_id = 4;   // op_id when applicable
+  uint64 seq = 5;
+  oneof payload {
+    NodeRegister register = 10;
+    NodeRegisterAck register_ack = 11;
+    NodeHeartbeat heartbeat = 12;
+    NodeHeartbeatAck heartbeat_ack = 13;
+    NodeInventory inventory = 14;
+    NodeOperation operation = 15;
+    NodeOperationAck operation_ack = 16;
+    NodeOperationProgress operation_progress = 17;
+    NodeOperationResult operation_result = 18;
+    NodeStateReport state_report = 19;
+    NodeStandbyDecision standby_decision = 20;
+    NodeLogChunk log_chunk = 21;
+    NodeError error = 22;
+  }
+}
+
+// ==========================================
 // THE ROOT CONTAINERS
 // ==========================================
 //
 // A container is the ONLY top-level message; its payload is a `oneof`, so
 // exactly one payload travels per container. Anything not in the oneof cannot
 // be expressed on the wire and MUST be rejected by the receiver.
+
+// TUI-INTERNAL: parent TUI -> detached child window. The parent TUI's shared
+// render snapshot and deltas, so every window of a view type (embedded pane or
+// detached pop-out) shows the same data. The engine and non-TUI modules never
+// send or interpret this; it just rides the same container so the child can
+// reuse the engine handshake. `payload` is serde_json of the `kind`'s data.
+message TuiSync {
+  string kind = 1;    // "snapshot" | "stats" | "log" | "prompt" | "connection"
+  bytes payload = 2;  // serde_json
+}
+
+// TUI-INTERNAL: detached child window -> parent TUI. A UI action the child
+// forwards for the parent to apply on its behalf (the parent owns the engine,
+// the supervisor and the shared state). Never sent by the engine.
+message TuiRequest {
+  string kind = 1;    // "action" | "query"
+  bytes payload = 2;  // serde_json
+}
 
 message ContainerForModule {
   // Every payload here travels ENGINE -> MODULE.
@@ -1175,6 +1777,11 @@ message ContainerForModule {
     PredictionUpdate prediction_update = 37; // live prediction bar state
     PollUpdate poll_update = 38;               // live free-vote poll state
     ChannelStats channel_stats = 39;           // pushed viewer/member counts
+    TuiSync tui_sync = 40;             // TUI-internal: parent TUI -> detached child (shared snapshot/deltas)
+    TimerUpdate timer_update = 41;     // live countdown timer (events window display)
+    StatusNotice status_notice = 42;   // a module's non-blocking status notice for the UI
+    EngineTick engine_tick = 43;       // 1s heartbeat with per-module last-contact times
+    EventUpdate event_update = 44;     // generic event update relayed from a module
   }
   // Tag 2 was never used in v1. `connection_request` (7) is engine-INBOUND only,
   // `command` (11) is invoked by a module, and 22/23/25/29/30/31/32/33 are
@@ -1215,6 +1822,11 @@ message ContainerForEngine {
     MessagePreProcess message_pre_process = 13;   // STAGE 1 echo / ack-with-result
     MessageInProcess message_in_process = 14;     // STAGE 2 echo / ack-with-result
     MessagePostProcess message_post_process = 15; // STAGE 3 echo / ack-with-result
+    TuiRequest tui_request = 40;      // TUI-internal: detached child -> parent TUI (forwarded action)
+    TimerUpdate timer_update = 41;    // publish/cancel a countdown timer
+    StatusNotice status_notice = 42;  // surface a non-blocking status notice for the UI
+    EventUpdate event_update = 44;     // publish a generic event update
+    EventSync event_sync = 45;         // authoritative snapshot of this module instance's events
   }
   // Reserved: `auth_new` (10) is engine-issued; state (16-18) and results
   // (24, 26) are engine -> module only.

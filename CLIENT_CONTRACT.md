@@ -46,6 +46,13 @@ decode inbound frames as `ContainerForModule` and encode outbound as
 
 There is **no** two-phase handshake and **no** port hop.
 
+V1 distributed placement (optional, additive): a node may launch a module with
+`COCKATIEL_NODE_ID`, `COCKATIEL_PLACEMENT_INSTANCE_ID`, and
+`COCKATIEL_NODE_BOOT_ID` in the environment; clients copy them into
+`connection_request.node_id`, `placement_instance_id`, and `node_boot_id`.
+Empty values are the legacy direct-module handshake. `connection_request_return`
+may echo `node_id`, `placement_instance_id`, and `engine_epoch`.
+
 ## 2. PIN precedence
 
 The engine PIN is a secret and must never be required in a checked-in config:

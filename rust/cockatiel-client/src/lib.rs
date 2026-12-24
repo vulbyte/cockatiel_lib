@@ -31,6 +31,12 @@ type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 /// prompt; otherwise a module gives up just as the operator approves it.
 const CONNECTION_REQUEST_RETURN_TIMEOUT_MS: u64 = 60_000;
 
+/// Optional V1 distributed-placement attribution injected by a node at launch.
+/// Empty env vars keep the legacy direct-module handshake unchanged.
+fn placement_env(name: &str) -> String {
+    std::env::var(name).unwrap_or_default()
+}
+
 // ── Config ───────────────────────────────────────────────────────────
 
 #[derive(Deserialize, Serialize, Debug, Clone)]
@@ -448,6 +454,10 @@ pub struct CockatielClient {
                     process_position: config.position,
                     priority: config.priority,
                     module_instance_uuid7: instance.clone(),
+                    node_id: placement_env("COCKATIEL_NODE_ID"),
+                    placement_instance_id: placement_env("COCKATIEL_PLACEMENT_INSTANCE_ID"),
+                    node_boot_id: placement_env("COCKATIEL_NODE_BOOT_ID"),
+                    ..Default::default()
                 })),
             };
             Self::send_raw(&mut ws, &request).await?;
@@ -488,6 +498,10 @@ pub struct CockatielClient {
                     process_position: config.position,
                     priority: config.priority,
                     module_instance_uuid7: String::new(), // engine will assign
+                    node_id: placement_env("COCKATIEL_NODE_ID"),
+                    placement_instance_id: placement_env("COCKATIEL_PLACEMENT_INSTANCE_ID"),
+                    node_boot_id: placement_env("COCKATIEL_NODE_BOOT_ID"),
+                    ..Default::default()
                 })),
             };
 
@@ -610,6 +624,10 @@ pub struct CockatielClient {
                 process_position: self.config.position,
                 priority: self.config.priority,
                 module_instance_uuid7: self.instance_uuid7.clone(),
+                node_id: placement_env("COCKATIEL_NODE_ID"),
+                placement_instance_id: placement_env("COCKATIEL_PLACEMENT_INSTANCE_ID"),
+                node_boot_id: placement_env("COCKATIEL_NODE_BOOT_ID"),
+                ..Default::default()
             })),
         };
 

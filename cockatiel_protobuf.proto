@@ -274,6 +274,10 @@ message ConnectionRequest {
   ProcessPosition process_position = 2;
   uint32 priority = 3;
   string module_instance_uuid7 = 4;
+  /* V1 distributed-placement attribution (optional; empty = legacy direct). */
+  string node_id = 5;
+  string placement_instance_id = 6;
+  string node_boot_id = 7;
 }
 
 message ConnectionRequestReturn {
@@ -284,6 +288,10 @@ message ConnectionRequestReturn {
    */
   uint32 new_port = 1;
   string module_instance_uuid7 = 2;
+  /* V1 distributed-placement attribution (optional; empty = legacy direct). */
+  string node_id = 3;
+  string placement_instance_id = 4;
+  uint64 engine_epoch = 5;
 }
 
 message Err {
@@ -1486,6 +1494,229 @@ message ChannelStats {
   bool is_live = 4;         // whether the channel is currently streaming
   string title = 5;         // current stream/game title when live, else empty
   int64 updated_at = 6;     // unix millis when this was last refreshed
+}
+
+// ==========================================
+// V1 DISTRIBUTED PLACEMENT: NODE LINK
+// ==========================================
+// A separate control plane used by a node (process supervisor) talking to the
+// engine. Additive-only contract; `NodeEnvelope.version` MUST be 1. Module
+// data traffic stays on the existing Container protocol with end-to-end TLS;
+// nodes only tunnel ciphertext.
+
+enum NodeInstanceState {
+  NODE_INSTANCE_STATE_UNSPECIFIED = 0;
+  NODE_INSTANCE_STATE_STOPPED = 1;
+  NODE_INSTANCE_STATE_BUILDING = 2;
+  NODE_INSTANCE_STATE_STARTING = 3;
+  NODE_INSTANCE_STATE_RUNNING = 4;
+  NODE_INSTANCE_STATE_STOPPING = 5;
+  NODE_INSTANCE_STATE_STANDBY = 6;
+  NODE_INSTANCE_STATE_FAILED = 7;
+}
+
+enum NodeOpKind {
+  NODE_OP_KIND_UNSPECIFIED = 0;
+  NODE_OP_KIND_START = 1;
+  NODE_OP_KIND_STOP = 2;
+  NODE_OP_KIND_RESTART = 3;
+  NODE_OP_KIND_SHUTDOWN = 4;
+  NODE_OP_KIND_BUILD = 5;
+  NODE_OP_KIND_APPLY_CONFIG = 6;
+  NODE_OP_KIND_STANDBY_REQUEST = 7;
+}
+
+enum NodeOpOutcome {
+  NODE_OP_OUTCOME_UNSPECIFIED = 0;
+  NODE_OP_OUTCOME_ACCEPTED = 1;
+  NODE_OP_OUTCOME_REJECTED = 2;
+  NODE_OP_OUTCOME_SUCCEEDED = 3;
+  NODE_OP_OUTCOME_FAILED = 4;
+  NODE_OP_OUTCOME_CANCELLED = 5;
+}
+
+message NodeIdentity {
+  string node_id = 1;          // UUID7, persisted on the node data dir
+  string node_boot_id = 2;     // UUID7, new per boot
+  string name = 3;
+  string os = 4;
+  string arch = 5;
+  string node_version = 6;
+}
+
+message NodeRegister {
+  NodeIdentity identity = 1;
+  int32 protocol_version = 2;  // MUST be 1
+  uint64 engine_epoch = 3;     // monotonic engine epoch (highest accepted wins)
+}
+
+message NodeRegisterAck {
+  bool accepted = 1;
+  string reason = 2;
+  string node_id = 3;
+  uint64 engine_epoch = 4;
+  uint32 heartbeat_interval_secs = 5;
+  uint32 lease_timeout_secs = 6;
+}
+
+message NodeHeartbeat {
+  uint64 engine_epoch = 1;
+  uint64 seq = 2;
+  int64 sent_at_ms = 3;
+}
+
+message NodeHeartbeatAck {
+  uint64 engine_epoch = 1;
+  uint32 lease_remaining_secs = 2;
+}
+
+message NodeModuleInventory {
+  string module_name = 1;
+  string description = 2;
+  string version = 3;
+  string capabilities = 4;
+  string manifest_json = 5;    // local manifest contents (validated by node)
+  string artifact_hash = 6;    // prebuilt/per-build artifact content hash
+  bool has_binary = 7;
+}
+
+message NodeInventory {
+  repeated NodeModuleInventory modules = 1;
+  int32 cpu_cores = 2;
+  uint64 ram_bytes = 3;
+  repeated string labels = 4;
+}
+
+message NodeInstance {
+  string instance_id = 1;      // placement UUID7
+  string module_name = 2;
+  NodeInstanceState state = 3;
+  int32 pid = 4;
+  int64 started_at_ms = 5;
+  int32 restart_count = 6;
+  uint64 rss_bytes = 7;
+  uint64 pss_bytes = 8;
+  uint64 placement_generation = 9;
+}
+
+message NodeStateReport {
+  uint32 seq = 1;
+  repeated NodeInstance instances = 2;
+  int64 generated_at_ms = 3;
+  uint64 engine_epoch = 4;
+}
+
+message NodeStartParams {
+  string config_revision = 1;
+  bytes config_json = 2;
+  bytes env_json = 3;
+  string artifact_hash = 4;
+  bool force_rebuild = 5;
+  bool allow_standby = 6;
+  uint32 standby_idle_secs = 7;
+}
+
+message NodeStopParams {
+  bool graceful = 1;
+  uint32 grace_secs = 2;
+}
+
+message NodeApplyConfigParams {
+  string config_revision = 1;
+  bytes config_json = 2;
+  bytes env_json = 3;
+}
+
+message NodeStandbyRequest {
+  uint32 idle_secs = 1;
+  uint32 queue_cap = 2;
+  uint32 start_timeout_secs = 3;
+}
+
+message NodeOperation {
+  string op_id = 1;            // UUID7, idempotency key
+  NodeOpKind kind = 2;
+  string instance_id = 3;      // placement UUID7 (empty for SHUTDOWN)
+  string module_name = 4;
+  string node_id = 5;
+  uint64 engine_epoch = 6;
+  uint64 placement_generation = 7;
+  uint32 timeout_secs = 8;
+  oneof params {
+    NodeStartParams start = 10;
+    NodeStopParams stop = 11;
+    NodeApplyConfigParams apply_config = 12;
+    NodeStandbyRequest standby_request = 13;
+  }
+}
+
+message NodeOperationAck {
+  string op_id = 1;
+  string instance_id = 2;
+  NodeOpOutcome outcome = 3;
+  string reason = 4;
+  uint64 engine_epoch = 5;
+}
+
+message NodeOperationProgress {
+  string op_id = 1;
+  NodeInstanceState state = 2;
+  string stage = 3;
+  string detail = 4;
+  uint32 percent = 5;
+}
+
+message NodeOperationResult {
+  string op_id = 1;
+  NodeOpOutcome outcome = 2;
+  string reason = 3;
+  int32 exit_code = 4;
+  string error_code = 5;
+}
+
+message NodeStandbyDecision {
+  string op_id = 1;
+  string instance_id = 2;
+  bool accepted = 3;
+  string reason = 4;
+  uint32 granted_idle_secs = 5;
+}
+
+message NodeLogChunk {
+  string instance_id = 1;
+  uint64 seq = 2;
+  bytes data = 3;
+  bool truncated = 4;
+}
+
+message NodeError {
+  string op_id = 1;
+  string error_code = 2;
+  string message = 3;
+  bool retryable = 4;
+}
+
+message NodeEnvelope {
+  int32 version = 1;           // MUST be 1
+  uint64 engine_epoch = 2;
+  string node_id = 3;
+  string correlation_id = 4;   // op_id when applicable
+  uint64 seq = 5;
+  oneof payload {
+    NodeRegister register = 10;
+    NodeRegisterAck register_ack = 11;
+    NodeHeartbeat heartbeat = 12;
+    NodeHeartbeatAck heartbeat_ack = 13;
+    NodeInventory inventory = 14;
+    NodeOperation operation = 15;
+    NodeOperationAck operation_ack = 16;
+    NodeOperationProgress operation_progress = 17;
+    NodeOperationResult operation_result = 18;
+    NodeStateReport state_report = 19;
+    NodeStandbyDecision standby_decision = 20;
+    NodeLogChunk log_chunk = 21;
+    NodeError error = 22;
+  }
 }
 
 // ==========================================
