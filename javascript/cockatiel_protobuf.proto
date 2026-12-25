@@ -1529,6 +1529,7 @@ enum NodeOpKind {
   NODE_OP_KIND_BUILD = 5;
   NODE_OP_KIND_APPLY_CONFIG = 6;
   NODE_OP_KIND_STANDBY_REQUEST = 7;
+  NODE_OP_KIND_SET_LISTEN = 8;
 }
 
 enum NodeOpOutcome {
@@ -1639,6 +1640,12 @@ message NodeStandbyRequest {
   uint32 start_timeout_secs = 3;
 }
 
+message NodeListenParams {
+  string bind_addr = 1;
+  uint32 port = 2;
+  bool enabled = 3;
+}
+
 message NodeOperation {
   string op_id = 1;            // UUID7, idempotency key
   NodeOpKind kind = 2;
@@ -1653,6 +1660,7 @@ message NodeOperation {
     NodeStopParams stop = 11;
     NodeApplyConfigParams apply_config = 12;
     NodeStandbyRequest standby_request = 13;
+    NodeListenParams set_listen = 14;
   }
 }
 
@@ -1678,6 +1686,7 @@ message NodeOperationResult {
   string reason = 3;
   int32 exit_code = 4;
   string error_code = 5;
+  string detail = 6;           // e.g. "listening on 0.0.0.0:12345" for SET_LISTEN
 }
 
 message NodeStandbyDecision {
