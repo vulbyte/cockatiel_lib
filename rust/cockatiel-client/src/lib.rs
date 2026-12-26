@@ -20,6 +20,8 @@ use uuid::Uuid;
 pub use cockatiel_proto::proto;
 pub use cockatiel_proto::{PROTOCOL_VERSION, PromptKind};
 
+pub mod config_sync;
+
 use proto::container_for_engine::Payload as EnginePayload;
 use proto::container_for_module::Payload as ModulePayload;
 use proto::*;
