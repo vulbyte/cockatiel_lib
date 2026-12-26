@@ -191,6 +191,7 @@ mod proxy_roundtrip_tests {
                 engine_epoch: 7,
                 placement_generation: 1,
                 timeout_secs: 60,
+                source_module_name: String::new(),
                 params: Some(Params::Start(NodeStartParams {
                     config_revision: "r1".into(),
                     config_json: b"{}".to_vec(),

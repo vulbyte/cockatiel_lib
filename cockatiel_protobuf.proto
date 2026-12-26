@@ -1655,6 +1655,7 @@ message NodeOperation {
   uint64 engine_epoch = 6;
   uint64 placement_generation = 7;
   uint32 timeout_secs = 8;
+  string source_module_name = 9; // manifest name on the node when module_name is an engine alias
   oneof params {
     NodeStartParams start = 10;
     NodeStopParams stop = 11;
